@@ -1,0 +1,57 @@
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets*.json
+
+# Python / tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# Optional frontend
+node_modules/
+.next/
+
+# Local data, third-party checkouts and generated artifacts
+data/*
+!data/README.md
+workspace/
+outputs/
+runs/
+logs/
+external/
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+*.log
+*.pt
+*.pth
+*.safetensors
+
+# OS / editor / TeX output
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.aux
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.toc
