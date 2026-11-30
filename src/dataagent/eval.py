@@ -74,6 +74,7 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         "sqlite_version": sqlite3.sqlite_version,
         "model": model,
         "temperature": temperature,
+        "thinking": "disabled" if args.disable_thinking else "provider_default",
         "system_prompt": SYSTEM_PROMPT,
         "contexts": contexts,
         "questions": questions,
@@ -87,7 +88,10 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
     ):
         write_line(target, manifest)
         calls: list[ModelCall] = []
-        generate = openai_generator(client, model, temperature=temperature, record_call=calls.append)
+        generate = openai_generator(
+            client, model, temperature=temperature, disable_thinking=args.disable_thinking,
+            record_call=calls.append,
+        )
         for identifier, question in questions.items():
             for group in GROUPS:
                 calls.clear()
@@ -315,6 +319,9 @@ def main() -> int:
     temperature = generation.add_mutually_exclusive_group()
     temperature.add_argument("--temperature", type=float, default=0.0)
     temperature.add_argument("--provider-default-temperature", action="store_true")
+    generation.add_argument(
+        "--disable-thinking", action="store_true", help="关闭支持 DeepSeek thinking 参数的模型推理模式"
+    )
     scoring.add_argument(
         "--references", type=Path, required=True,
         help="按实验契约编制的独立参考答案 JSONL",

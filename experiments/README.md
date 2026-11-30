@@ -8,6 +8,8 @@
 
 在当前终端设置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL_NAME`。评测默认使用 `temperature=0`，也可以通过 `--provider-default-temperature` 使用服务端默认值。
 
+DeepSeek 模型可用 `--disable-thinking` 关闭推理模式。快照记录实际请求的模式与参数。同一次 A/B/C 运行共用一套配置。
+
 ```powershell
 New-Item -ItemType Directory -Force workspace/eval
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<题目.jsonl>' --split dev --dataset olist --snapshot workspace/eval/first-pass.jsonl

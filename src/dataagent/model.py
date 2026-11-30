@@ -56,6 +56,7 @@ def openai_generator(
     model: str,
     *,
     temperature: float | None = None,
+    disable_thinking: bool = False,
     record_call: Callable[[ModelCall], None] | None = None,
 ) -> Generator:
     def generate(question: str, context: PromptContext, previous: Attempt | None) -> Draft:
@@ -74,6 +75,7 @@ def openai_generator(
             response = client.chat.completions.create(
                 model=model,
                 temperature=omit if temperature is None else temperature,
+                extra_body={"thinking": {"type": "disabled"}} if disable_thinking else None,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},

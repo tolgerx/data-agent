@@ -157,7 +157,9 @@ class BaselineTests(unittest.TestCase):
         prompts = []
 
         def respond(request):
-            prompt = json.loads(json.loads(request.content)["messages"][1]["content"])
+            body = json.loads(request.content)
+            self.assertEqual(body["thinking"], {"type": "disabled"})
+            prompt = json.loads(body["messages"][1]["content"])
             prompts.append(prompt)
             return Response(200, json={"choices": [{"message": {
                 "role": "assistant",
@@ -185,7 +187,7 @@ class BaselineTests(unittest.TestCase):
             patch("src.dataagent.eval.OpenAI", return_value=client),
             patch.object(sys, "argv", [
                 "eval", "generate", *common, "--questions", str(questions),
-                "--split", "dev", "--dataset", "olist",
+                "--split", "dev", "--dataset", "olist", "--disable-thinking",
             ]),
             redirect_stdout(io.StringIO()),
         ):
@@ -193,8 +195,9 @@ class BaselineTests(unittest.TestCase):
         manifest, attempts = load_snapshot(self.snapshot)
         self.assertEqual(list(manifest["questions"]), ["dev"])
         self.assertEqual(len(attempts), 3)
-        self.assertEqual(manifest["question_tags"], {"dev": ["metric:orders"]})
+        self.assertEqual(manifest["thinking"], "disabled")
         self.assertTrue(all(prompt["question"] == "订单有几笔？" for prompt in prompts))
+        self.assertEqual(manifest["question_tags"], {"dev": ["metric:orders"]})
         self.assertNotIn("value_mappings", prompts[1]["catalog"])
         c_semantics = prompts[2]["catalog"]["business_semantics"]
         self.assertEqual(c_semantics["value_mappings"], catalog["value_mappings"])
