@@ -22,6 +22,7 @@ from .sqlite_query import QueryError, QueryResult, SQLiteQuery
 
 FORMAT_VERSION = 1
 DEFAULT_TOLERANCE = 1e-8
+DEFAULT_QUERY_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -196,7 +197,7 @@ def score_snapshot(args, catalog: Catalog) -> dict:
     ):
         raise ValueError("数据库或语义目录与首次输出快照不一致。")
     references = read_references(args.references, manifest["questions"].keys())
-    executor = SQLiteQuery(args.db, catalog)
+    executor = SQLiteQuery(args.db, catalog, timeout_seconds=args.query_timeout)
     expected = {
         identifier: expected_result(executor, identifier, reference)
         for identifier, reference in references.items()
@@ -212,7 +213,7 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         boundary_hash = database_hash(args.boundary_db)
         if boundary_hash == manifest["database_sha256"]:
             raise ValueError("边界库须与首次生成使用的数据库快照分开。")
-        boundary_executor = SQLiteQuery(args.boundary_db, catalog)
+        boundary_executor = SQLiteQuery(args.boundary_db, catalog, timeout_seconds=args.query_timeout)
         boundary_expected = {
             identifier: expected_result(boundary_executor, identifier, reference)
             for identifier, reference in boundary_references.items()
@@ -280,6 +281,7 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         "references_sha256": references_sha256,
         "split": manifest.get("split"),
         "dataset": manifest.get("dataset"),
+        "query_timeout_seconds": args.query_timeout,
         "boundary_database_sha256": boundary_hash,
         "summary": summary,
         "boundary_reference_results": boundary_expected,
@@ -319,6 +321,10 @@ def main() -> int:
     )
     scoring.add_argument("--report", type=Path, required=True)
     scoring.add_argument("--boundary-db", type=Path, help="供标记了 boundary_check 的题目复核")
+    scoring.add_argument(
+        "--query-timeout", type=float, default=DEFAULT_QUERY_TIMEOUT,
+        help=f"参考 SQL 与模型 SQL 共用的单条执行超时（默认 {DEFAULT_QUERY_TIMEOUT:g} 秒）",
+    )
     args = parser.parse_args()
     try:
         catalog = Catalog.load(args.catalog)

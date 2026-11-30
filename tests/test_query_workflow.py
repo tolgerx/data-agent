@@ -4,6 +4,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from httpx import Client, MockTransport, Response
 from openai import OpenAI
@@ -81,6 +82,21 @@ class QueryWorkflowTests(unittest.TestCase):
         self.assertEqual(len(prompts), 2)
         self.assertIsNone(prompts[0]["previous_attempt"])
         self.assertIn("missing_column", prompts[1]["previous_attempt"]["error"])
+
+    def test_executor_accepts_a_separate_query_deadline_for_evaluation(self):
+        sql = (
+            "SELECT COUNT(a.order_id) FROM orders a CROSS JOIN orders b CROSS JOIN orders c "
+            "CROSS JOIN orders d CROSS JOIN orders e"
+        )
+        with (
+            patch("src.dataagent.sqlite_query.monotonic", side_effect=[0.0] + [3.0] * 20),
+            self.assertRaisesRegex(QueryError, "超时"),
+        ):
+            self.executor.execute(sql)
+
+        evaluator = SQLiteQuery(self.database, self.catalog, timeout_seconds=10.0)
+        with patch("src.dataagent.sqlite_query.monotonic", side_effect=[0.0] + [3.0] * 20):
+            self.assertEqual(evaluator.execute(sql)["rows"], [(1024,)])
 
     def test_repair_stops_after_two_additional_attempts(self):
         def always_invalid(_question, _context, _previous):

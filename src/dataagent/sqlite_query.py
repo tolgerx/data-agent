@@ -28,8 +28,11 @@ MAX_ROWS = 200
 
 
 class SQLiteQuery:
-    def __init__(self, database: Path, catalog: Catalog):
+    def __init__(self, database: Path, catalog: Catalog, *, timeout_seconds: float = 2.0):
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("SQLite 查询超时须为大于 0 的有限秒数。")
         self.database_uri = f"{database.resolve().as_uri()}?mode=ro"
+        self.timeout_seconds = timeout_seconds
         self.allowed_columns = {
             name.casefold(): {column.casefold() for column in table["columns"]}
             for name, table in catalog.tables.items()
@@ -65,7 +68,7 @@ class SQLiteQuery:
                 connection.execute("PRAGMA trusted_schema = OFF")
                 connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 100_000)
                 connection.set_authorizer(authorize)
-                deadline = monotonic() + 2.0
+                deadline = monotonic() + self.timeout_seconds
                 connection.set_progress_handler(lambda: monotonic() >= deadline, 1000)
                 cursor = connection.execute(sql)
                 if not reads_catalog:

@@ -205,12 +205,13 @@ class BaselineTests(unittest.TestCase):
             patch("src.dataagent.eval.OpenAI", side_effect=AssertionError("判分不应调用模型")),
             patch.object(sys, "argv", [
                 "eval", "score", *common, "--references", str(references),
-                "--boundary-db", str(boundary), "--report", str(report),
+                "--boundary-db", str(boundary), "--query-timeout", "5", "--report", str(report),
             ]),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main(), 0)
         scored = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(scored["query_timeout_seconds"], 5)
         self.assertEqual(scored["summary"]["C"]["execution_accuracy"], 1.0)
         self.assertEqual(scored["summary"]["C"]["boundary_outcomes"], {"wrong_result": 1})
         self.assertEqual(scored["boundary_reference_results"]["dev"]["rows"], [[5]])
