@@ -2,8 +2,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .catalog import CatalogContext
-from .model import Attempt, Draft
+from .model import Attempt, Draft, PromptContext
 
 
 DEMO_QUESTION = "已交付订单数、商品成交额和客单价分别是多少？"
@@ -18,7 +17,7 @@ WHERE o.order_status = 'delivered'
 """.strip()
 
 
-def demo_draft(_question: str, _context: CatalogContext, _previous: Attempt | None) -> Draft:
+def demo_draft(_question: str, _context: PromptContext, _previous: Attempt | None) -> Draft:
     return {"action": "sql", "sql": DEMO_SQL}
 
 

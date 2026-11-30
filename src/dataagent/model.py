@@ -1,10 +1,10 @@
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
+from time import monotonic
 from typing import Literal, TypedDict
 
-from openai import APIError, OpenAI
-
-from .catalog import CatalogContext
+from openai import APIError, OpenAI, omit
 
 
 class Attempt(TypedDict):
@@ -23,15 +23,26 @@ class ClarificationDraft(TypedDict):
 
 
 Draft = SQLDraft | ClarificationDraft
-Generator = Callable[[str, CatalogContext, Attempt | None], Draft]
+PromptContext = Mapping[str, object]
+Generator = Callable[[str, PromptContext, Attempt | None], Draft]
+
+
+class ModelCall(TypedDict):
+    response_model: str | None
+    raw_output: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    elapsed_ms: int
+    error: str | None
 
 
 class ModelError(Exception):
     pass
 
 
-SYSTEM_PROMPT = """你是订单数据库的中文查询助手。依据语义目录的表、字段、关联和指标公式回答问题。
-只使用语义目录中的表和字段。遵循列出的业务口径，尤其是过滤条件、去重粒度和金额单位。
+SYSTEM_PROMPT = """你是订单数据库的中文查询助手。依据提供的数据库结构和业务信息回答问题。
+只使用提供的表和字段。遵循列出的业务口径，尤其是过滤条件、去重粒度和金额单位。
 生成单条以 SELECT 或 WITH 开头的只读 SQLite SQL，返回一个 JSON 对象：
 {"action":"sql","sql":"SELECT ..."}
 如果口径有歧义、数据不足，或无法在允许范围内回答，返回：
@@ -40,29 +51,62 @@ SYSTEM_PROMPT = """你是订单数据库的中文查询助手。依据语义目�
 """
 
 
-def openai_generator(client: OpenAI, model: str) -> Generator:
-    def generate(question: str, context: CatalogContext, previous: Attempt | None) -> Draft:
+def openai_generator(
+    client: OpenAI,
+    model: str,
+    *,
+    temperature: float | None = None,
+    record_call: Callable[[ModelCall], None] | None = None,
+) -> Generator:
+    def generate(question: str, context: PromptContext, previous: Attempt | None) -> Draft:
         prompt = {"question": question, "catalog": context, "previous_attempt": previous}
+        started = monotonic()
+        call: ModelCall = {
+            "response_model": None,
+            "raw_output": None,
+            "input_tokens": None,
+            "output_tokens": None,
+            "total_tokens": None,
+            "elapsed_ms": 0,
+            "error": None,
+        }
         try:
             response = client.chat.completions.create(
                 model=model,
+                temperature=omit if temperature is None else temperature,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
                 ],
             )
+            call["response_model"] = response.model
+            if usage := response.usage:
+                call["input_tokens"] = usage.prompt_tokens
+                call["output_tokens"] = usage.completion_tokens
+                call["total_tokens"] = usage.total_tokens
+            content = response.choices[0].message.content if response.choices else None
+            call["raw_output"] = content
+            return parse_draft(content)
         except APIError as error:
-            raise ModelError(f"模型请求失败（{type(error).__name__}）。") from error
-
-        content = response.choices[0].message.content if response.choices else None
-        return parse_draft(content)
+            call["error"] = f"模型请求失败（{type(error).__name__}）。"
+            raise ModelError(call["error"]) from error
+        except ModelError as error:
+            call["error"] = str(error)
+            raise
+        finally:
+            if record_call is not None:
+                call["elapsed_ms"] = round((monotonic() - started) * 1000)
+                record_call(call)
 
     return generate
 
 
 def parse_draft(content: str | None) -> Draft:
+    content = (content or "").strip()
+    if fence := re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", content, re.I | re.S):
+        content = fence.group(1)
     try:
-        payload = json.loads(content or "")
+        payload = json.loads(content)
     except json.JSONDecodeError as error:
         raise ModelError("模型返回的内容不是有效 JSON。") from error
     if isinstance(payload, dict):
