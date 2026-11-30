@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 
 from scripts.build_boundary_db import EXPECTED_METRICS, create_boundary_database
 from src.dataagent.catalog import Catalog
+from src.dataagent.eval import read_references
 from src.dataagent.eval_context import build_contexts
+from src.dataagent.eval_inputs import load_cases, select_answerable
 from src.dataagent.eval_results import equivalent
 from src.dataagent.sqlite_query import SQLiteQuery
 
@@ -15,6 +17,8 @@ from src.dataagent.sqlite_query import SQLiteQuery
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "configs" / "olist_catalog.json"
 OLIST_DB_PATH = REPO_ROOT / "data" / "olist.sqlite"
+PILOT_QUESTIONS = REPO_ROOT / "experiments" / "pilot_v1" / "questions.jsonl"
+PILOT_REFERENCES = REPO_ROOT / "experiments" / "pilot_v1" / "references.jsonl"
 
 REFERENCE_SQLS = {
     "delivered_orders": (
@@ -192,3 +196,35 @@ class OlistAssetsTests(unittest.TestCase):
                 wrong = {"columns": [metric_key], "rows": [(expected + 1,)], "truncated": False}
                 self.assertTrue(equivalent(actual, ref, ordered=False, abs_tolerance=1e-8))
                 self.assertFalse(equivalent(actual, wrong, ordered=False, abs_tolerance=1e-8))
+
+    def test_pilot_v1_bank_passes_eval_loaders_and_executes_cleanly(self):
+        all_questions = load_cases(PILOT_QUESTIONS)
+        all_references = load_cases(PILOT_REFERENCES)
+        self.assertEqual(set(all_questions.keys()), set(all_references.keys()))
+        self.assertEqual(len(all_questions), 28)
+
+        selected = select_answerable(PILOT_QUESTIONS, split="dev", dataset="olist")
+        self.assertEqual(len(selected), 24)
+        refs = read_references(PILOT_REFERENCES, selected.keys())
+        self.assertEqual(len(refs), 24)
+
+        for non_answerable_id in ("pilot_025", "pilot_026", "pilot_027", "pilot_028"):
+            self.assertNotIn(non_answerable_id, selected)
+            self.assertIn(non_answerable_id, all_references)
+            self.assertIsNone(all_references[non_answerable_id]["reference_sql"])
+
+        boundary_exec = SQLiteQuery(self.boundary_db, self.catalog, timeout_seconds=10.0)
+        for qid, ref in refs.items():
+            if ref.boundary_check:
+                with self.subTest(db="boundary", id=qid):
+                    res = boundary_exec.execute(ref.sql)
+                    self.assertFalse(res["truncated"])
+                    self.assertTrue(res["rows"], f"{qid} 在边界库返回空结果")
+
+        if OLIST_DB_PATH.is_file():
+            olist_exec = SQLiteQuery(OLIST_DB_PATH, self.catalog, timeout_seconds=10.0)
+            for qid, ref in refs.items():
+                with self.subTest(db="olist", id=qid):
+                    res = olist_exec.execute(ref.sql)
+                    self.assertFalse(res["truncated"])
+                    self.assertTrue(res["rows"], f"{qid} 在 Olist 库返回空结果")

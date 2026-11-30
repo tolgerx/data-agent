@@ -88,7 +88,7 @@
 
 > 约定：`B` 组只读取从 SQLite 建表语句解析出的等价结构化元数据（`columns`、`table_constraints`、`table_options`）；`C` 组补充业务语义；`C+_sem` 静态诊断器优先读取 `tables[*].grain`、`joins[*].cardinality` 与 `metrics[*].entity_key / required_filters`。
 >
-> *当前代码状态（对齐 `9ff2579`）*：`src/dataagent/eval_context.py` 的 `build_contexts()` 已将 `catalog.tables`、`catalog.relationships` 与 `catalog.metrics` 注入 `C` 组的 `business_semantics`；`configs/olist_catalog.json` 已预置顶层 `joins` 与 `value_mappings`，待后续接入 `Catalog` / `eval_context.py` 以支持完整 `C` 组与 `C - value_mappings` 单因素消融。
+> *当前代码状态（对齐 `49e0054`）*：`src/dataagent/catalog.py` 与 `src/dataagent/eval_context.py` 已将 `tables`、`relationships`、`metrics`、`joins` 与 `value_mappings` 完整注入 `C` 组 `business_semantics`；`src/dataagent/eval.py` 与 `src/dataagent/eval_inputs.py` 已实现 `--split`、`--dataset`、`--boundary-db` 及 `--query-timeout`（默认 10 秒）。单因素消融（`C - metrics` / `C - value_mappings`）与 `C+_exec` / `C+_sem` 修正入口待下一阶段接入。
 
 ## 5. 题库 JSONL 结构与参考答案隔离规范
 
@@ -122,11 +122,11 @@
 ### 5.3 评测 CLI 调用约定（`src/dataagent/eval.py`）
 
 ```powershell
-# 1) 仅加载 questions.jsonl，生成并冻结 A/B/C 首次输出快照（默认 temperature=0）
-.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --snapshot workspace/eval/first-pass.jsonl
+# 1) 仅加载 questions.jsonl（支持 --split 与 --dataset 筛选），生成并冻结 A/B/C 首次输出快照（默认 temperature=0）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --split dev --dataset olist --snapshot workspace/eval/first-pass.jsonl
 
-# 2) 离线加载 references.jsonl 判分（不调用模型，校验数据库/目录/快照 SHA-256 一致性）
-.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval score --db '<数据库快照>' --catalog '<语义目录.json>' --references '<references.jsonl>' --snapshot workspace/eval/first-pass.jsonl --report workspace/eval/scores.json
+# 2) 离线加载 references.jsonl 判分（不调用模型，校验 SHA-256 一致性；存在 boundary_check=true 时需传 --boundary-db，默认 --query-timeout 10 秒）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval score --db '<数据库快照>' --catalog '<语义目录.json>' --references '<references.jsonl>' --boundary-db workspace/olist_boundary.sqlite --snapshot workspace/eval/first-pass.jsonl --report workspace/eval/scores.json
 ```
 
 **隔离铁律**：
@@ -135,10 +135,11 @@
 
 ## 6. 双 Worktree 文件分工边界
 
-- **Antigravity 负责（数据、口径与上游核验）**：
+- **Antigravity 负责（数据、口径、试点题库与上游核验）**：
   - `docs/experiment_spec.md`、`docs/metric_cards.md`、`docs/dataagent_upstream.md`、`docs/references.md`
   - `data/README.md`、`configs/olist_catalog.json`
   - `scripts/build_olist_db.py`、`scripts/build_boundary_db.py`
+  - `experiments/pilot_v1/`（试点题目与参考答案）
   - `tests/test_olist_assets.py`
 - **Codex 负责（评测引擎、快照与调用框架）**：
   - `src/dataagent/` 下全部模块与评测 CLI
