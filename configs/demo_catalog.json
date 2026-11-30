@@ -1,0 +1,42 @@
+{
+  "version": "orders-demo-v1",
+  "tables": {
+    "orders": {
+      "description": "订单头，每个 order_id 一行",
+      "columns": {
+        "order_id": "TEXT，订单主键",
+        "order_status": "TEXT，delivered=已交付，canceled=已取消，shipped=已发货",
+        "purchased_at": "TEXT，下单日期，YYYY-MM-DD"
+      }
+    },
+    "order_items": {
+      "description": "订单明细，每个 (order_id, item_no) 一行",
+      "columns": {
+        "order_id": "TEXT，关联 orders.order_id",
+        "item_no": "INTEGER，订单内明细序号",
+        "price_cents": "INTEGER，商品金额，单位分",
+        "freight_cents": "INTEGER，运费，单位分"
+      }
+    }
+  },
+  "relationships": [
+    "orders.order_id 到 order_items.order_id 是一对多关系。明细连接后按 orders.order_id 去重计订单数。"
+  ],
+  "metrics": [
+    {
+      "name": "已交付订单数",
+      "aliases": ["已交付订单", "订单数", "订单量"],
+      "definition": "只统计 orders.order_status = 'delivered' 的订单，按 order_id 去重。按时间分组时使用 orders.purchased_at。"
+    },
+    {
+      "name": "商品成交额",
+      "aliases": ["商品成交额", "成交额", "销售额"],
+      "definition": "仅汇总 orders.order_status = 'delivered' 对应的 order_items.price_cents，除以 100.0 转为元。排除运费，无商品明细时返回 0。"
+    },
+    {
+      "name": "客单价",
+      "aliases": ["客单价", "平均订单金额"],
+      "definition": "仅统计 orders.order_status = 'delivered' 的订单。分子为这些订单的 order_items.price_cents 之和（不含运费，除以 100.0 转为元，无明细按 0 计）。分母为去重的订单数，分母为零时结果为 NULL。"
+    }
+  ]
+}

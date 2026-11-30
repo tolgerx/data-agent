@@ -1,12 +1,32 @@
-# 毕业设计：语义问数助手
+# 基于语义层与智能体编排的企业语义问数系统设计与实现
 
-基于导师提供的 DataAgent 项目材料，探索业务语义增强的自然语言数据库查询（NL2SQL）。正式论文题目、研究问题和最终技术栈尚待确认。
+项目探索业务语义增强的自然语言数据库查询（NL2SQL），并以中文订单场景验证语义层与查询编排。
 
 ## 当前状态
 
-- 已建立项目目录、资料索引和实施路线。
-- 尚未安装 DataAgent、配置模型或运行问数实验。
-- 本仓库用于维护自己的实现、配置、评测和论文材料；第三方代码需固定版本并注明来源。
+- 已实现单轮查询原型。LangGraph 串联语义检索、SQL 生成和 SQLite 只读执行。SQL 校验或执行失败时最多修正两次，每轮 SQL 和错误随查询结果保存。[LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)
+- 语义目录覆盖已交付订单数、商品成交额和客单价。离线演示使用模拟订单与固定 SQL。真实模型、Olist 数据和对照实验仍待验证。
+
+## 本地运行
+
+在仓库根目录使用 PowerShell。当前已在 Python 3.14 下验证。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent demo
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
+```
+
+离线演示生成独立的模拟 SQLite 文件，预期返回 2 笔已交付订单、41.00 元商品成交额和 20.50 元客单价。查询记录保存在 `workspace/runs/<运行目录>/trace.json`，包含问题、语义目录版本、每次尝试的 SQL 及报错、结果与用时。
+
+连接兼容 OpenAI Chat Completions 的服务时，在当前终端设置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL_NAME`。将命令中的数据库路径替换为离线演示输出的 `database`，即可让模型在同一份模拟数据上生成 SQL。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent query --db '<演示数据库路径>' --catalog configs/demo_catalog.json --question '已交付订单的客单价是多少？'
+```
+
+数据库连接使用只读模式，SQLite 授权器将读取限定在语义目录允许的表和列。原型最多返回 200 行，超出时在结果中标记 `truncated`。[Python sqlite3 文档](https://docs.python.org/3/library/sqlite3.html)
 
 ## 参考资料
 
@@ -19,18 +39,18 @@
 | 路径 | 用途 |
 | --- | --- |
 | `docs/` | 方向说明、资料索引、设计决策 |
-| `src/` | 后续应用与实验代码 |
-| `configs/` | 不含密钥的配置模板 |
+| `src/` | 查询应用与编排 |
+| `configs/` | 不含密钥的语义目录与配置 |
 | `data/` | 数据来源说明；本地数据默认不提交 |
 | `experiments/` | 实验配置、指标和失败案例记录 |
-| `tests/` | 后续功能测试与回归验证 |
+| `tests/` | 查询流程与只读执行回归测试 |
 | `thesis/` | 开题、论文和答辩材料 |
-| `workspace/` | 本地 SQL、CSV、日志等运行产物，不提交 |
+| `workspace/` | 本地运行记录和演示数据库，Git 忽略 |
 
 ## 下一步
 
-先确定业务场景、可用数据和导师要求，再核对 DataAgent 上游版本与依赖，用独立环境跑通一次只读 SQLite 查询。完整实施步骤见路线文档。
+接入真实模型，核对 Olist 数据授权与字段口径，再为问数试点准备可复核的参考查询。完整实施步骤见路线文档。
 
 ## 配置与数据约定
 
-`.env.example` 仅列出预留变量，不代表当前已有程序读取这些变量。实际密钥放在本地 `.env`；数据库、原始数据、模型文件和运行日志默认忽略。提交数据样例前应确认来源、授权和脱敏情况。
+`query` 从进程环境读取模型连接配置。数据库、原始数据、模型文件及运行日志由 Git 忽略。提交数据样例前应确认来源、授权和脱敏情况。

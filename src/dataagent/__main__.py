@@ -1,0 +1,82 @@
+import argparse
+import json
+import os
+from pathlib import Path
+from tempfile import mkdtemp
+from time import monotonic
+
+from openai import OpenAI
+
+from .catalog import Catalog
+from .demo import DEMO_QUESTION, create_demo_database, demo_draft
+from .model import Generator, openai_generator
+from .sqlite_query import SQLiteQuery
+from .workflow import build_query_graph
+
+
+DEMO_CATALOG = Path(__file__).resolve().parents[2] / "configs" / "demo_catalog.json"
+
+
+def run_query(
+    run_dir: Path, database: Path, catalog: Catalog, question: str, generate: Generator, model: str
+) -> int:
+    graph = build_query_graph(catalog, SQLiteQuery(database, catalog), generate)
+    started = monotonic()
+    state = graph.invoke({"question": question})
+    trace = {
+        "question": question,
+        "database": str(database.resolve()),
+        "catalog_version": catalog.version,
+        "model": model,
+        "status": state["status"],
+        "message": state.get("message"),
+        "attempts": state["attempts"],
+        "result": state.get("result"),
+        "elapsed_ms": round((monotonic() - started) * 1000),
+    }
+    trace_path = run_dir / "trace.json"
+    trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({**trace, "trace_file": str(trace_path.resolve())}, ensure_ascii=False, indent=2))
+    return int(state["status"] == "failed")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="语义问数原型")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("demo", help="用模拟订单和固定 SQL 离线验证查询流程")
+    query = commands.add_parser("query", help="让配置的模型生成并执行 SQLite 查询")
+    query.add_argument("--db", type=Path, required=True)
+    query.add_argument("--catalog", type=Path, required=True)
+    query.add_argument("--question", required=True)
+    args = parser.parse_args()
+
+    runs = Path("workspace/runs")
+    try:
+        catalog = Catalog.load(DEMO_CATALOG if args.command == "demo" else args.catalog)
+        if args.command == "demo":
+            runs.mkdir(parents=True, exist_ok=True)
+            run_dir = Path(mkdtemp(prefix="demo-", dir=runs))
+            database = run_dir / "orders.sqlite"
+            create_demo_database(database)
+            return run_query(run_dir, database, catalog, DEMO_QUESTION, demo_draft, "offline-demo")
+
+        if not args.db.is_file() or not args.question.strip():
+            parser.error("请提供现有的 SQLite 文件和非空问题。")
+        base_url = os.environ.get("LLM_BASE_URL")
+        api_key = os.environ.get("LLM_API_KEY")
+        model = os.environ.get("LLM_MODEL_NAME")
+        if not (base_url and api_key and model):
+            parser.error("请设置 LLM_BASE_URL、LLM_API_KEY 和 LLM_MODEL_NAME 环境变量。")
+
+        runs.mkdir(parents=True, exist_ok=True)
+        run_dir = Path(mkdtemp(prefix="query-", dir=runs))
+        with OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=30) as client:
+            return run_query(
+                run_dir, args.db, catalog, args.question, openai_generator(client, model), model
+            )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
