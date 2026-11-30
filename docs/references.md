@@ -14,7 +14,12 @@
 - 教材仓库：https://github.com/datascale-ai/data_engineering_book
 - DataAgent：https://gitcode.com/datagallery/dataagent
 
-上述 DataAgent 地址来自导师材料；本次尚未克隆、审查依赖或验证上游代码。后续复现应记录 commit、许可证、Python 版本、安装命令及服务依赖，不能仅依据教材示例认定可运行。
+已于 `2026-12-01` 浅克隆至本地 `external/dataagent`（不入库）并固定核验上游 commit `c89db632e0a6d6a6b4bc62419777286f2e967787`（v0.2.0），详细依赖与复用边界见 [docs/dataagent_upstream.md](dataagent_upstream.md)。
+
+## 课题设计与契约
+
+- [docs/experiment_spec.md](experiment_spec.md)：A/B/C/C+ 对照定义、目录与题库结构契约、参考答案隔离规范
+- [docs/metric_cards.md](metric_cards.md)：Olist 订单场景 5 项核心指标口径卡与基线核验值
 
 ## 后续补充
 
