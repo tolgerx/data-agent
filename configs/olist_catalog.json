@@ -1,0 +1,238 @@
+{
+  "version": "olist-v1",
+  "tables": {
+    "customers": {
+      "description": "客户表，每个 customer_id 对应一笔订单的客户快照；自然人唯一客户需按 customer_unique_id 识别",
+      "primary_key": ["customer_id"],
+      "grain": ["customer_id"],
+      "columns": {
+        "customer_id": "TEXT，主键，订单级客户标识，与 orders.customer_id 一一对应（不可用于统计去重自然人客户数）",
+        "customer_unique_id": "TEXT，自然人级唯一客户标识，统计下单客户数或复购时使用",
+        "customer_zip_code_prefix": "TEXT，客户邮编前 5 位",
+        "customer_city": "TEXT，客户所在城市（小写英文/葡语名）",
+        "customer_state": "TEXT，客户所在州两位大写代码，如 SP、RJ、MG"
+      }
+    },
+    "orders": {
+      "description": "订单主表，每个 order_id 一行",
+      "primary_key": ["order_id"],
+      "grain": ["order_id"],
+      "columns": {
+        "order_id": "TEXT，主键，订单唯一标识",
+        "customer_id": "TEXT，外键，关联 customers.customer_id",
+        "order_status": "TEXT，订单状态：delivered=已交付，shipped=已发货，canceled=已取消，unavailable=不可用，invoiced=已开票，processing=处理中，created=已创建，approved=已审批",
+        "order_purchase_timestamp": "TEXT，下单时间（YYYY-MM-DD HH:MM:SS），默认时间统计口径",
+        "order_approved_at": "TEXT，可为 NULL，支付审批时间",
+        "order_delivered_carrier_date": "TEXT，可为 NULL，交付物流时间",
+        "order_delivered_customer_date": "TEXT，可为 NULL，客户签收时间（部分 delivered 订单亦可能为 NULL，不可代替 order_status 判断已交付）",
+        "order_estimated_delivery_date": "TEXT，预计送达时间"
+      }
+    },
+    "products": {
+      "description": "商品表，每个 product_id 一行",
+      "primary_key": ["product_id"],
+      "grain": ["product_id"],
+      "columns": {
+        "product_id": "TEXT，主键，商品唯一标识",
+        "product_category_name": "TEXT，可为 NULL，葡萄牙语商品类目名（如 cama_mesa_banho）",
+        "product_name_lenght": "INTEGER，可为 NULL，商品名称长度（保留原始数据集拼写 lenght）",
+        "product_description_lenght": "INTEGER，可为 NULL，商品描述长度（保留原始数据集拼写 lenght）",
+        "product_photos_qty": "INTEGER，可为 NULL，商品图片数量",
+        "product_weight_g": "INTEGER，可为 NULL，商品重量（克）",
+        "product_length_cm": "INTEGER，可为 NULL，商品长度（厘米）",
+        "product_height_cm": "INTEGER，可为 NULL，商品高度（厘米）",
+        "product_width_cm": "INTEGER，可为 NULL，商品宽度（厘米）"
+      }
+    },
+    "product_category_name_translation": {
+      "description": "商品类目葡英对照表，每个葡萄牙语类目名一行（共 73 类）",
+      "primary_key": ["product_category_name"],
+      "grain": ["product_category_name"],
+      "columns": {
+        "product_category_name": "TEXT，主键，葡萄牙语类目名",
+        "product_category_name_english": "TEXT，对应的英文类目名"
+      }
+    },
+    "order_items": {
+      "description": "订单商品明细表，每个 (order_id, order_item_id) 一行",
+      "primary_key": ["order_id", "order_item_id"],
+      "grain": ["order_id", "order_item_id"],
+      "columns": {
+        "order_id": "TEXT，复合主键之一，外键关联 orders.order_id",
+        "order_item_id": "INTEGER，复合主键之一，同一订单内的明细序号（1, 2, ...）",
+        "product_id": "TEXT，外键关联 products.product_id",
+        "seller_id": "TEXT，卖家唯一标识",
+        "shipping_limit_date": "TEXT，卖家最晚发货截止时间",
+        "price": "REAL，单条商品明细金额（单位：BRL 雷亚尔，不含运费）",
+        "freight_value": "REAL，单条商品明细对应的运费（单位：BRL 雷亚尔）"
+      }
+    },
+    "order_payments": {
+      "description": "订单支付流水表，每个 (order_id, payment_sequential) 一行",
+      "primary_key": ["order_id", "payment_sequential"],
+      "grain": ["order_id", "payment_sequential"],
+      "columns": {
+        "order_id": "TEXT，复合主键之一，外键关联 orders.order_id",
+        "payment_sequential": "INTEGER，复合主键之一，同一订单内的支付笔次序号",
+        "payment_type": "TEXT，支付方式：credit_card=信用卡，boleto=银行付款单，voucher=代金券，debit_card=借记卡，not_defined=未定义",
+        "payment_installments": "INTEGER，分期期数",
+        "payment_value": "REAL，该笔支付金额（单位：BRL 雷亚尔，含商品价与运费）"
+      }
+    }
+  },
+  "relationships": [
+    "orders.customer_id 到 customers.customer_id 是 1:1 关联；但同一自然人对应多个 customer_id，统计客户数必须按 customers.customer_unique_id 去重。",
+    "orders.order_id 到 order_items.order_id 是 1:N 关联。连接 order_items 后，统计订单数必须按 orders.order_id 去重，禁止使用 COUNT(*)。",
+    "orders.order_id 到 order_payments.order_id 是 1:N 关联。连接 order_payments 后，统计订单数必须按 orders.order_id 去重。",
+    "order_items 与 order_payments 各自对 orders 都是 1:N 关联，禁止在同一层 SELECT 中直接同时连接两表后对 price 或 payment_value 求和（会造成双侧扇出翻倍）；同时查询两指标时须分别按 order_id 预聚合后再关联。",
+    "order_items.product_id 到 products.product_id 是 N:1 关联；products.product_category_name 到 product_category_name_translation.product_category_name 是 N:1 可空关联（products 中有 NULL 类目，应使用 LEFT JOIN）。"
+  ],
+  "joins": [
+    {
+      "left": "orders",
+      "right": "customers",
+      "on": ["orders.customer_id = customers.customer_id"],
+      "cardinality": "1:1",
+      "note": "订单级客户一对一，但 customer_unique_id 为 N:1 自然人客户键"
+    },
+    {
+      "left": "orders",
+      "right": "order_items",
+      "on": ["orders.order_id = order_items.order_id"],
+      "cardinality": "1:N",
+      "note": "部分订单无明细，计算订单数与客单价应使用 LEFT JOIN"
+    },
+    {
+      "left": "orders",
+      "right": "order_payments",
+      "on": ["orders.order_id = order_payments.order_id"],
+      "cardinality": "1:N",
+      "note": "一笔订单可分多笔支付，不可与 order_items 同层并行 JOIN 后直接求和"
+    },
+    {
+      "left": "order_items",
+      "right": "products",
+      "on": ["order_items.product_id = products.product_id"],
+      "cardinality": "N:1",
+      "note": "商品明细关联商品主数据"
+    },
+    {
+      "left": "products",
+      "right": "product_category_name_translation",
+      "on": ["products.product_category_name = product_category_name_translation.product_category_name"],
+      "cardinality": "N:1",
+      "note": "存在 NULL 类目或未翻译类目，须用 LEFT JOIN"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "已交付订单数",
+      "aliases": ["已交付订单数", "已交付订单", "订单数", "订单量", "成交订单数"],
+      "definition": "仅统计 orders.order_status = 'delivered' 的订单，按 orders.order_id 去重计数（COUNT(DISTINCT orders.order_id)）。按时间分组或过滤时默认使用 orders.order_purchase_timestamp；不得用 order_delivered_customer_date IS NOT NULL 代替状态过滤。",
+      "entity_key": ["orders.order_id"],
+      "measure_table": "orders",
+      "required_filters": ["orders.order_status = 'delivered'"],
+      "time_column": "orders.order_purchase_timestamp",
+      "formula": "COUNT(DISTINCT orders.order_id)"
+    },
+    {
+      "name": "商品成交额",
+      "aliases": ["商品成交额", "成交额", "商品销售额", "GMV"],
+      "definition": "仅汇总 orders.order_status = 'delivered' 对应的 order_items.price（单位 BRL 雷亚尔，不含 freight_value 运费，无明细时按 0 计）。禁止使用 SUM(DISTINCT price)，且不得与 order_payments 同层直接连接求和。按时间过滤默认使用 orders.order_purchase_timestamp。",
+      "entity_key": ["order_items.order_id", "order_items.order_item_id"],
+      "measure_table": "order_items",
+      "required_filters": ["orders.order_status = 'delivered'"],
+      "time_column": "orders.order_purchase_timestamp",
+      "formula": "ROUND(COALESCE(SUM(order_items.price), 0), 2)",
+      "ambiguous_group": "amount"
+    },
+    {
+      "name": "客单价",
+      "aliases": ["客单价", "平均订单金额", "单均商品成交额"],
+      "definition": "仅统计 orders.order_status = 'delivered' 的订单。分子为对应 order_items.price 之和（不含运费，无明细按 0 计）；分母为与分子同口径的去重订单数 COUNT(DISTINCT orders.order_id)（使用 orders LEFT JOIN order_items 防止丢弃零明细订单，分母为 0 时返回 NULL）。默认时间字段为 orders.order_purchase_timestamp。",
+      "entity_key": ["orders.order_id", "order_items.order_id", "order_items.order_item_id"],
+      "measure_table": "order_items",
+      "required_filters": ["orders.order_status = 'delivered'"],
+      "time_column": "orders.order_purchase_timestamp",
+      "formula": "ROUND(COALESCE(SUM(order_items.price), 0) / NULLIF(COUNT(DISTINCT orders.order_id), 0), 2)"
+    },
+    {
+      "name": "已交付实付总额",
+      "aliases": ["已交付实付总额", "实付总额", "支付总额", "实收金额", "付款金额"],
+      "definition": "仅汇总 orders.order_status = 'delivered' 对应的 order_payments.payment_value（单位 BRL 雷亚尔，含运费及分期实际支付金额）。禁止与 order_items 同层直接连接后求和。按时间过滤默认使用 orders.order_purchase_timestamp。",
+      "entity_key": ["order_payments.order_id", "order_payments.payment_sequential"],
+      "measure_table": "order_payments",
+      "required_filters": ["orders.order_status = 'delivered'"],
+      "time_column": "orders.order_purchase_timestamp",
+      "formula": "ROUND(COALESCE(SUM(order_payments.payment_value), 0), 2)",
+      "ambiguous_group": "amount"
+    },
+    {
+      "name": "已交付下单客户数",
+      "aliases": ["已交付下单客户数", "下单客户数", "独立客户数", "购买用户数", "买家数"],
+      "definition": "仅统计 orders.order_status = 'delivered' 的订单，通过 orders.customer_id = customers.customer_id 关联后，按 customers.customer_unique_id 去重计数（禁止按 orders.customer_id 去重）。默认时间字段为 orders.order_purchase_timestamp。",
+      "entity_key": ["customers.customer_unique_id"],
+      "measure_table": "customers",
+      "required_filters": ["orders.order_status = 'delivered'"],
+      "time_column": "orders.order_purchase_timestamp",
+      "formula": "COUNT(DISTINCT customers.customer_unique_id)"
+    }
+  ],
+  "value_mappings": {
+    "orders.order_status": {
+      "已交付": "delivered",
+      "已发货": "shipped",
+      "已取消": "canceled",
+      "不可用": "unavailable",
+      "已开票": "invoiced",
+      "处理中": "processing",
+      "已创建": "created",
+      "已审批": "approved"
+    },
+    "order_payments.payment_type": {
+      "信用卡": "credit_card",
+      "银行付款单": "boleto",
+      "Boleto": "boleto",
+      "代金券": "voucher",
+      "优惠券": "voucher",
+      "借记卡": "debit_card",
+      "未定义": "not_defined"
+    },
+    "customers.customer_state": {
+      "圣保罗州": "SP",
+      "圣保罗": "SP",
+      "里约热内卢州": "RJ",
+      "里约热内卢": "RJ",
+      "米纳斯吉拉斯州": "MG",
+      "南里奥格兰德州": "RS",
+      "巴拉那州": "PR",
+      "圣卡塔琳娜州": "SC",
+      "巴伊亚州": "BA",
+      "联邦区": "DF",
+      "圣埃斯皮里图州": "ES",
+      "戈亚斯州": "GO"
+    },
+    "products.product_category_name": {
+      "床上用品与卫浴": "cama_mesa_banho",
+      "家居床品": "cama_mesa_banho",
+      "美妆个护": "beleza_saude",
+      "健康美容": "beleza_saude",
+      "运动休闲": "esporte_lazer",
+      "家具家装": "moveis_decoracao",
+      "电脑配件": "informatica_acessorios",
+      "家居用品": "utilidades_domesticas",
+      "腕表礼品": "relogios_presentes",
+      "手机通讯": "telefonia",
+      "园艺工具": "ferramentas_jardim",
+      "汽车用品": "automotivo",
+      "玩具": "brinquedos",
+      "香水": "perfumaria",
+      "母婴用品": "bebes",
+      "电子产品": "eletronicos",
+      "文具": "papelaria",
+      "时尚箱包配饰": "fashion_bolsas_e_acessorios",
+      "宠物用品": "pet_shop",
+      "办公家具": "moveis_escritorio"
+    }
+  }
+}
