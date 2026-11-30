@@ -1,7 +1,7 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class Table(TypedDict):
@@ -15,10 +15,20 @@ class Metric(TypedDict):
     definition: str
 
 
+class Join(TypedDict):
+    left: str
+    right: str
+    on: list[str]
+    cardinality: str
+    note: NotRequired[str]
+
+
 class CatalogContext(TypedDict):
     tables: dict[str, Table]
     relationships: list[str]
     metrics: list[Metric]
+    joins: NotRequired[list[Join]]
+    value_mappings: NotRequired[dict[str, dict[str, str]]]
 
 
 @dataclass(frozen=True)
@@ -27,6 +37,8 @@ class Catalog:
     tables: dict[str, Table]
     relationships: list[str]
     metrics: list[Metric]
+    joins: list[Join] = field(default_factory=list)
+    value_mappings: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "Catalog":
@@ -36,12 +48,21 @@ class Catalog:
             tables = payload["tables"]
             relationships = payload["relationships"]
             metrics = payload["metrics"]
+            joins = payload.get("joins", [])
+            value_mappings = payload.get("value_mappings", {})
             if (
                 not isinstance(version, str) or not version
                 or not isinstance(tables, dict) or not tables
                 or not isinstance(relationships, list)
                 or not all(isinstance(rule, str) for rule in relationships)
                 or not isinstance(metrics, list)
+                or not isinstance(joins, list)
+                or not all(isinstance(join, dict) for join in joins)
+                or not isinstance(value_mappings, dict)
+                or not all(
+                    isinstance(mapping, dict) and all(isinstance(value, str) for value in mapping.values())
+                    for mapping in value_mappings.values()
+                )
             ):
                 raise ValueError
             for table in tables.values():
@@ -63,7 +84,19 @@ class Catalog:
                     raise ValueError
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"语义目录格式无效：{path}") from error
-        return cls(version, tables, relationships, metrics)
+        return cls(version, tables, relationships, metrics, joins, value_mappings)
+
+    def business_context(self) -> CatalogContext:
+        context: CatalogContext = {
+            "tables": self.tables,
+            "relationships": self.relationships,
+            "metrics": self.metrics,
+        }
+        if self.joins:
+            context["joins"] = self.joins
+        if self.value_mappings:
+            context["value_mappings"] = self.value_mappings
+        return context
 
     def context_for(self, question: str) -> CatalogContext:
         question = question.casefold()
@@ -71,8 +104,6 @@ class Catalog:
             metric for metric in self.metrics
             if any(alias.casefold() in question for alias in metric["aliases"])
         ]
-        return {
-            "tables": self.tables,
-            "relationships": self.relationships,
-            "metrics": matches or self.metrics,
-        }
+        context = self.business_context()
+        context["metrics"] = matches or self.metrics
+        return context

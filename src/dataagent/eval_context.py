@@ -39,11 +39,7 @@ def build_contexts(database: Path, catalog: Catalog) -> dict[str, dict]:
         "B": {"schema": schema},
         "C": {
             "schema": schema,
-            "business_semantics": {
-                "tables": catalog.tables,
-                "relationships": catalog.relationships,
-                "metrics": catalog.metrics,
-            },
+            "business_semantics": catalog.business_context(),
         },
     }
 

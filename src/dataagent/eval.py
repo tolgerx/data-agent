@@ -7,48 +7,29 @@ import math
 import os
 import sqlite3
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 from openai import OpenAI
 
 from .catalog import Catalog
 from .eval_context import GROUPS, build_contexts
+from .eval_inputs import load_cases, read_jsonl, select_answerable
 from .eval_results import equivalent
 from .model import SYSTEM_PROMPT, ModelCall, ModelError, openai_generator
-from .sqlite_query import QueryError, SQLiteQuery
+from .sqlite_query import QueryError, QueryResult, SQLiteQuery
 
 
 FORMAT_VERSION = 1
 DEFAULT_TOLERANCE = 1e-8
 
 
-def read_jsonl(path: Path):
-    with path.open(encoding="utf-8-sig") as source:
-        for line_number, line in enumerate(source, 1):
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as error:
-                raise ValueError(f"{path} 第 {line_number} 行的 JSON 无效。") from error
-            if not isinstance(row, dict):
-                raise ValueError(f"{path} 第 {line_number} 行须为 JSON 对象。")
-            yield row
-
-
-def load_cases(path: Path, text_field: str) -> dict[str, dict]:
-    cases = {}
-    for row in read_jsonl(path):
-        identifier = row.get("id")
-        text = row.get(text_field)
-        if not isinstance(identifier, str) or not identifier.strip() or identifier in cases:
-            raise ValueError(f"{path} 包含空白或重复的题目 ID。")
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError(f"{path} 中的 {identifier} 缺少有效的 {text_field}。")
-        cases[identifier] = row
-    if not cases:
-        raise ValueError(f"{path} 没有评测题目。")
-    return cases
+@dataclass(frozen=True)
+class ReferenceQuery:
+    sql: str
+    ordered: bool
+    abs_tolerance: float
+    boundary_check: bool
 
 
 def file_hash(path: Path) -> str:
@@ -71,7 +52,7 @@ def write_line(target, row: dict) -> None:
 def generate_snapshot(args, catalog: Catalog) -> dict:
     database_sha256 = database_hash(args.db)
     catalog_sha256 = file_hash(args.catalog)
-    cases = load_cases(args.questions, "question")
+    cases = select_answerable(args.questions, args.split, args.dataset)
     questions = {identifier: row["question"] for identifier, row in cases.items()}
     contexts = build_contexts(args.db, catalog)
     base_url = os.environ.get("LLM_BASE_URL")
@@ -95,6 +76,9 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         "system_prompt": SYSTEM_PROMPT,
         "contexts": contexts,
         "questions": questions,
+        "split": next(iter(cases.values())).get("split"),
+        "dataset": next(iter(cases.values())).get("database"),
+        "question_tags": {identifier: row.get("tags", []) for identifier, row in cases.items()},
     }
     with (
         args.snapshot.open("x", encoding="utf-8", buffering=1) as target,
@@ -152,6 +136,56 @@ def load_snapshot(path: Path):
     return manifest, attempts
 
 
+def read_references(path: Path, identifiers) -> dict[str, ReferenceQuery]:
+    cases = load_cases(path)
+    if missing := identifiers - cases.keys():
+        raise ValueError(f"缺少参考答案：{', '.join(sorted(missing))}。")
+    references = {}
+    for identifier in identifiers:
+        case = cases[identifier]
+        sql = case.get("reference_sql")
+        ordered = case.get("ordered")
+        tolerance = case.get("abs_tolerance", DEFAULT_TOLERANCE)
+        boundary_check = case.get("boundary_check", False)
+        if case.get("expected_behavior", "execute") != "execute" or not isinstance(sql, str) or not sql.strip():
+            raise ValueError(f"可回答题 {identifier} 须提供参考 SQL，且 expected_behavior 须为 execute。")
+        if (
+            not isinstance(ordered, bool)
+            or type(tolerance) not in (int, float)
+            or (isinstance(tolerance, float) and not math.isfinite(tolerance))
+            or tolerance < 0
+            or not isinstance(boundary_check, bool)
+        ):
+            raise ValueError(f"{identifier} 的 ordered、abs_tolerance 或 boundary_check 无效。")
+        references[identifier] = ReferenceQuery(sql, ordered, tolerance, boundary_check)
+    return references
+
+
+def expected_result(executor: SQLiteQuery, identifier: str, reference: ReferenceQuery) -> QueryResult:
+    try:
+        result = executor.execute(reference.sql)
+    except QueryError as error:
+        raise ValueError(f"{identifier} 的参考 SQL 执行失败：{error}") from error
+    if result["truncated"]:
+        raise ValueError(f"{identifier} 的参考结果被截断，无法判分。")
+    return result
+
+
+def score_sql(
+    executor: SQLiteQuery, sql: str, expected: QueryResult, reference: ReferenceQuery
+) -> dict:
+    try:
+        result = executor.execute(sql)
+    except QueryError as error:
+        return {"outcome": "execution_error", "error": str(error), "result": None}
+    if result["truncated"]:
+        return {"outcome": "truncated", "error": None, "result": result}
+    matches = equivalent(
+        result, expected, ordered=reference.ordered, abs_tolerance=reference.abs_tolerance
+    )
+    return {"outcome": "correct" if matches else "wrong_result", "error": None, "result": result}
+
+
 def score_snapshot(args, catalog: Catalog) -> dict:
     snapshot_sha256 = file_hash(args.snapshot)
     references_sha256 = file_hash(args.references)
@@ -161,54 +195,49 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         or file_hash(args.catalog) != manifest["catalog_sha256"]
     ):
         raise ValueError("数据库或语义目录与首次输出快照不一致。")
-    references = load_cases(args.references, "reference_sql")
-    if references.keys() != manifest["questions"].keys():
-        raise ValueError("参考答案的 ID 须与首次输出快照中的题目 ID 一致。")
+    references = read_references(args.references, manifest["questions"].keys())
     executor = SQLiteQuery(args.db, catalog)
-    expected = {}
-    for identifier, reference in references.items():
-        ordered = reference.get("ordered")
-        tolerance = reference.get("abs_tolerance", DEFAULT_TOLERANCE)
-        if (
-            not isinstance(ordered, bool)
-            or type(tolerance) not in (int, float)
-            or not math.isfinite(tolerance)
-            or tolerance < 0
-        ):
-            raise ValueError(f"{identifier} 的 ordered 或 abs_tolerance 无效。")
-        try:
-            result = executor.execute(reference["reference_sql"])
-        except QueryError as error:
-            raise ValueError(f"{identifier} 的参考 SQL 执行失败：{error}") from error
-        if result["truncated"]:
-            raise ValueError(f"{identifier} 的参考结果被截断，无法判分。")
-        expected[identifier] = (result, ordered, tolerance)
+    expected = {
+        identifier: expected_result(executor, identifier, reference)
+        for identifier, reference in references.items()
+    }
+    boundary_references = {
+        identifier: reference for identifier, reference in references.items() if reference.boundary_check
+    }
+    boundary_executor, boundary_hash = None, None
+    boundary_expected = {}
+    if boundary_references:
+        if args.boundary_db is None:
+            raise ValueError("存在 boundary_check 为真的参考答案，请通过 --boundary-db 指定边界库。")
+        boundary_hash = database_hash(args.boundary_db)
+        if boundary_hash == manifest["database_sha256"]:
+            raise ValueError("边界库须与首次生成使用的数据库快照分开。")
+        boundary_executor = SQLiteQuery(args.boundary_db, catalog)
+        boundary_expected = {
+            identifier: expected_result(boundary_executor, identifier, reference)
+            for identifier, reference in boundary_references.items()
+        }
 
     scores = []
     for row in attempts:
+        identifier = row["id"]
+        reference = references[identifier]
         draft = row["draft"]
-        result = None
-        outcome, error = "model_error", row["error"]
-        if draft and draft["action"] == "clarify":
-            outcome = "clarification"
+        score = {"outcome": "model_error", "error": row["error"], "result": None}
+        boundary_score = {"outcome": "not_attempted"} if reference.boundary_check else None
+        if draft and draft["action"] == "sql":
+            score = score_sql(executor, draft["sql"], expected[identifier], reference)
+            if boundary_executor is not None and reference.boundary_check:
+                boundary_score = score_sql(
+                    boundary_executor, draft["sql"], boundary_expected[identifier], reference
+                )
         elif draft:
-            try:
-                result = executor.execute(draft["sql"])
-            except QueryError as failure:
-                outcome, error = "execution_error", str(failure)
-            else:
-                reference, ordered, tolerance = expected[row["id"]]
-                if result["truncated"]:
-                    outcome = "truncated"
-                else:
-                    matches = equivalent(result, reference, ordered=ordered, abs_tolerance=tolerance)
-                    outcome = "correct" if matches else "wrong_result"
+            score["outcome"] = "clarification"
         scores.append({
-            "id": row["id"],
+            "id": identifier,
             "group": row["group"],
-            "outcome": outcome,
-            "error": error,
-            "result": result,
+            **score,
+            "boundary_check": boundary_score,
         })
 
     summary = {}
@@ -218,6 +247,11 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         tokens = [call["total_tokens"] for call in calls if call["total_tokens"] is not None]
         count = len(references)
         executed = counts["correct"] + counts["wrong_result"] + counts["truncated"]
+        boundary_counts = Counter(
+            row["boundary_check"]["outcome"]
+            for row in scores
+            if row["group"] == group and row["boundary_check"] is not None
+        )
         summary[group] = {
             "questions": count,
             "correct": counts["correct"],
@@ -228,6 +262,7 @@ def score_snapshot(args, catalog: Catalog) -> dict:
             "calls_reporting_total_tokens": len(tokens),
             "reported_total_tokens": sum(tokens) if tokens else None,
             "model_elapsed_ms": sum(call["elapsed_ms"] for call in calls),
+            "boundary_outcomes": dict(boundary_counts),
         }
     if (
         database_hash(args.db) != manifest["database_sha256"]
@@ -236,15 +271,25 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         raise ValueError("判分期间数据库或语义目录发生变化。")
     if file_hash(args.snapshot) != snapshot_sha256 or file_hash(args.references) != references_sha256:
         raise ValueError("判分期间首次输出或参考答案发生变化。")
+    if boundary_hash is not None and database_hash(args.boundary_db) != boundary_hash:
+        raise ValueError("判分期间边界数据库发生变化。")
     report = {
         "snapshot": str(args.snapshot.resolve()),
         "snapshot_sha256": snapshot_sha256,
         "references": str(args.references.resolve()),
         "references_sha256": references_sha256,
+        "split": manifest.get("split"),
+        "dataset": manifest.get("dataset"),
+        "boundary_database_sha256": boundary_hash,
         "summary": summary,
+        "boundary_reference_results": boundary_expected,
         "reference_results": {
-            identifier: {"result": result, "ordered": ordered, "abs_tolerance": tolerance}
-            for identifier, (result, ordered, tolerance) in expected.items()
+            identifier: {
+                "result": expected[identifier],
+                "ordered": reference.ordered,
+                "abs_tolerance": reference.abs_tolerance,
+            }
+            for identifier, reference in references.items()
         },
         "scores": scores,
     }
@@ -262,15 +307,18 @@ def main() -> int:
         step.add_argument("--db", type=Path, required=True)
         step.add_argument("--catalog", type=Path, required=True)
         step.add_argument("--snapshot", type=Path, required=True)
-    generation.add_argument("--questions", type=Path, required=True, help="JSONL，每行提供 id 和 question")
+    generation.add_argument("--questions", type=Path, required=True, help="按实验契约编制的题目 JSONL")
+    generation.add_argument("--split", choices=("dev", "test"))
+    generation.add_argument("--dataset", help="题目 JSONL 中的 database 字段")
     temperature = generation.add_mutually_exclusive_group()
     temperature.add_argument("--temperature", type=float, default=0.0)
     temperature.add_argument("--provider-default-temperature", action="store_true")
     scoring.add_argument(
         "--references", type=Path, required=True,
-        help="独立 JSONL，每行提供 id、reference_sql 和 ordered，可选 abs_tolerance",
+        help="按实验契约编制的独立参考答案 JSONL",
     )
     scoring.add_argument("--report", type=Path, required=True)
+    scoring.add_argument("--boundary-db", type=Path, help="供标记了 boundary_check 的题目复核")
     args = parser.parse_args()
     try:
         catalog = Catalog.load(args.catalog)
