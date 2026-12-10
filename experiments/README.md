@@ -10,19 +10,24 @@
 
 DeepSeek 模型可用 `--disable-thinking` 关闭推理模式；Gemini 4 等支持标准 OpenAI `reasoning_effort` 的模型可使用 `--reasoning-effort low`（与 `--disable-thinking` 互斥），并可通过 `--request-timeout` 调整单次模型请求超时（默认 60 秒）。快照记录实际请求的模式与参数。同一次 A/B/C 运行共用一套配置。
 
-### Gemini 4 预检探活与环境变量设置（PowerShell）
+### Gemini 4 预检探活与双家族模型切换（PowerShell）
 
-同代强弱对照主实验采用 `gemini-4-hydrogen`（轻量基线）与 `gemini-4-neon`（强模型），均开启 `--reasoning-effort low`。在 `.env` 中填好 `GEMINI_API_KEY` 后，先用 1 条请求探活再开跑：
+同代强弱对照主实验采用 `gemini-4-hydrogen`（轻量基线）与 `gemini-4-neon`（强模型）。依据 Gemini 4 官方规范，服务端会忽略 `temperature`/`top_p`/`top_k`（超出范围会返回 400），因此运行 Gemini 4 时应统一传 `--provider-default-temperature --reasoning-effort low`。本地 `.env` 同时保留 DeepSeek（`LLM_*`）与 Gemini（`GEMINI_*`）配置，在 `.env` 中填好 `GEMINI_API_KEY` 后，可在同一终端随时切换 4 档模型：
 
 ```powershell
-# 1) 1 条请求探活（默认读取 .env 中的 GEMINI_BASE_URL 与 GEMINI_API_KEY）
+# 1) 1 条请求探活（默认读取 .env 中的 GEMINI_BASE_URL 与 GEMINI_API_KEY，且默认省略 temperature）
 D:\grad-thesis\.venv\Scripts\python.exe -X utf8 scripts/probe_llm.py --model gemini-4-hydrogen --reasoning-effort low
 D:\grad-thesis\.venv\Scripts\python.exe -X utf8 scripts/probe_llm.py --model gemini-4-neon --reasoning-effort low
 
-# 2) 在当前终端将 GEMINI_* 映射为评测器读取的 LLM_*（示例为 gemini-4-hydrogen）
-$env:LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+# 2A) 切换到 Gemini 4（将 MODEL 设为 gemini-4-hydrogen 或 gemini-4-neon；评测时加 --provider-default-temperature --reasoning-effort low）
+$env:LLM_BASE_URL = (Get-Content .env | Where-Object { $_ -match '^GEMINI_BASE_URL=' } | ForEach-Object { $_.Split('=', 2)[1] })
 $env:LLM_API_KEY = (Get-Content .env | Where-Object { $_ -match '^GEMINI_API_KEY=' } | ForEach-Object { $_.Split('=', 2)[1] })
 $env:LLM_MODEL_NAME = "gemini-4-hydrogen"
+
+# 2B) 切回 DeepSeek（将 MODEL 设为 deepseek-flash 或 deepseek-v4-pro）
+$env:LLM_BASE_URL = (Get-Content .env | Where-Object { $_ -match '^LLM_BASE_URL=' } | ForEach-Object { $_.Split('=', 2)[1] })
+$env:LLM_API_KEY = (Get-Content .env | Where-Object { $_ -match '^LLM_API_KEY=' } | ForEach-Object { $_.Split('=', 2)[1] })
+$env:LLM_MODEL_NAME = "deepseek-flash"
 ```
 
 ```powershell

@@ -83,7 +83,12 @@ def parse_args() -> argparse.Namespace:
         default="low",
         help="推理强度；传 none 或空字符串表示不发送该字段",
     )
-    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="采样温度；Gemini 4 默认省略该参数以符合官方规范",
+    )
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     return parser.parse_args()
@@ -91,7 +96,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    if not math.isfinite(args.temperature) or not 0 <= args.temperature <= 2:
+    if args.temperature is not None and (not math.isfinite(args.temperature) or not 0 <= args.temperature <= 2):
         raise SystemExit("temperature 须为 0 到 2 之间的有限数值。")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise SystemExit("timeout 须为大于 0 的有限数值。")
@@ -105,6 +110,7 @@ def main() -> int:
         output = {
             "model_requested": args.model,
             "response_model": None,
+            "temperature": args.temperature,
             "reasoning_effort": reasoning_effort,
             "draft": None,
             "input_tokens": None,
@@ -136,6 +142,7 @@ def main() -> int:
     output = {
         "model_requested": args.model,
         "response_model": call.get("response_model"),
+        "temperature": args.temperature,
         "reasoning_effort": reasoning_effort,
         "draft": draft,
         "input_tokens": call.get("input_tokens"),
