@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from time import monotonic
-from typing import Literal, TypedDict
+from typing import Literal, Protocol, TypedDict
 
 from openai import APIError, OpenAI, omit
 
@@ -25,6 +25,13 @@ class ClarificationDraft(TypedDict):
 Draft = SQLDraft | ClarificationDraft
 PromptContext = Mapping[str, object]
 Generator = Callable[[str, PromptContext, Attempt | None], Draft]
+
+
+class OpenAIGenerator(Protocol):
+    def __call__(
+        self, question: str, context: PromptContext, previous: Attempt | None, *,
+        attempts: list[Attempt] | None = None, instruction: str | None = None,
+    ) -> Draft: ...
 
 
 class ModelCall(TypedDict):
@@ -58,9 +65,18 @@ def openai_generator(
     temperature: float | None = None,
     disable_thinking: bool = False,
     record_call: Callable[[ModelCall], None] | None = None,
-) -> Generator:
-    def generate(question: str, context: PromptContext, previous: Attempt | None) -> Draft:
-        prompt = {"question": question, "catalog": context, "previous_attempt": previous}
+) -> OpenAIGenerator:
+    def generate(
+        question: str, context: PromptContext, previous: Attempt | None, *,
+        attempts: list[Attempt] | None = None, instruction: str | None = None,
+    ) -> Draft:
+        prompt: dict[str, object] = {"question": question, "catalog": context}
+        if attempts is None:
+            prompt["previous_attempt"] = previous
+        else:
+            prompt["attempts"] = attempts
+        if instruction is not None:
+            prompt["instruction"] = instruction
         started = monotonic()
         call: ModelCall = {
             "response_model": None,

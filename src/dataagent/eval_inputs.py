@@ -2,6 +2,21 @@ import json
 from pathlib import Path
 
 
+def comma_separated(value: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in value.split(","))
+
+
+def validate_choices(values, allowed: tuple[str, ...], label: str) -> tuple[str, ...]:
+    if (
+        not isinstance(values, (list, tuple))
+        or not values
+        or any(value not in allowed for value in values)
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError(f"{label} 须为不重复的有效选项：{', '.join(allowed)}。")
+    return tuple(values)
+
+
 def read_jsonl(path: Path):
     with path.open(encoding="utf-8-sig") as source:
         for line_number, line in enumerate(source, 1):

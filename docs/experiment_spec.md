@@ -88,7 +88,7 @@
 
 > 约定：`B` 组只读取从 SQLite 建表语句解析出的等价结构化元数据（`columns`、`table_constraints`、`table_options`）；`C` 组补充业务语义；`C+_sem` 静态诊断器优先读取 `tables[*].grain`、`joins[*].cardinality` 与 `metrics[*].entity_key / required_filters`。
 >
-> *当前代码状态（对齐 `49e0054`）*：`src/dataagent/catalog.py` 与 `src/dataagent/eval_context.py` 已将 `tables`、`relationships`、`metrics`、`joins` 与 `value_mappings` 完整注入 `C` 组 `business_semantics`；`src/dataagent/eval.py` 与 `src/dataagent/eval_inputs.py` 已实现 `--split`、`--dataset`、`--boundary-db` 及 `--query-timeout`（默认 10 秒）。单因素消融（`C - metrics` / `C - value_mappings`）与 `C+_exec` / `C+_sem` 修正入口待下一阶段接入。
+> *当前代码状态（2026-12-11）*：`src/dataagent/catalog.py`、`eval_context.py` 与 `eval.py` 已完整支持 `A`、`B`、`C` 及单因素消融组 `C_no_metrics`、`C_no_values`（通过 `--groups` 指定）；`src/dataagent/semantic_diagnostics.py` 与 `src/dataagent/eval_repair.py` 已实现基于 `sqlglot` 的静态语义诊断（含 `UNDECIDABLE` 边界判定）及冻结首次 SQL 的 `c_plus_exec`、`c_plus_sem` 与 `equal_budget_recheck` 配对评测。
 
 ## 5. 题库 JSONL 结构与参考答案隔离规范
 
@@ -119,14 +119,20 @@
 | `boundary_check` | `bool` | *元信息*，是否需在 `olist_boundary` 上复核以排除偶然一致 |
 | `notes` | `string` | *元信息*，人工核验说明与常见误区备注 |
 
-### 5.3 评测 CLI 调用约定（`src/dataagent/eval.py`）
+### 5.3 评测 CLI 调用约定（`src/dataagent/eval.py` 与 `src/dataagent/eval_repair.py`）
 
 ```powershell
-# 1) 仅加载 questions.jsonl（支持 --split 与 --dataset 筛选），生成并冻结 A/B/C 首次输出快照（默认 temperature=0）
-.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --split dev --dataset olist --snapshot workspace/eval/first-pass.jsonl
+# 1) 仅加载 questions.jsonl（支持 --split、--dataset 与 --groups 消融筛选），生成并冻结首次输出快照（默认 temperature=0）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --split dev --dataset olist --groups A,B,C --snapshot workspace/eval/first-pass.jsonl
 
-# 2) 离线加载 references.jsonl 判分（不调用模型，校验 SHA-256 一致性；存在 boundary_check=true 时需传 --boundary-db，默认 --query-timeout 10 秒）
+# 2) 离线加载 references.jsonl 对首次快照判分（不调用模型，校验 SHA-256 一致性；存在 boundary_check=true 时需传 --boundary-db，默认 --query-timeout 10 秒）
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval score --db '<数据库快照>' --catalog '<语义目录.json>' --references '<references.jsonl>' --boundary-db workspace/olist_boundary.sqlite --snapshot workspace/eval/first-pass.jsonl --report workspace/eval/scores.json
+
+# 3) 复用冻结的首次输出，运行 c_plus_exec / c_plus_sem / equal_budget_recheck 有限修正生成（不读取 references.jsonl）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --first-pass workspace/eval/first-pass.jsonl --source-group C --snapshot workspace/eval/repair.jsonl
+
+# 4) 离线加载 references.jsonl 对修正快照配对判分（输出 fixed / regressed / false_positives / undecidable_count 与触发子集等预算对比）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair score --db '<数据库快照>' --catalog '<语义目录.json>' --first-pass workspace/eval/first-pass.jsonl --repair-snapshot workspace/eval/repair.jsonl --references '<references.jsonl>' --boundary-db workspace/olist_boundary.sqlite --report workspace/eval/repair-scores.json
 ```
 
 **隔离铁律**：

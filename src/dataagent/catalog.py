@@ -7,12 +7,16 @@ from typing import NotRequired, TypedDict
 class Table(TypedDict):
     description: str
     columns: dict[str, str]
+    primary_key: NotRequired[list[str]]
+    grain: NotRequired[list[str]]
 
 
 class Metric(TypedDict):
     name: str
     aliases: list[str]
     definition: str
+    entity_key: NotRequired[list[str]]
+    required_filters: NotRequired[list[str]]
 
 
 class Join(TypedDict):

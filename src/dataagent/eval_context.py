@@ -9,9 +9,12 @@ from .catalog import Catalog
 
 
 GROUPS = ("A", "B", "C")
+ABLATIONS = {"C_no_metrics": "metrics", "C_no_values": "value_mappings"}
 
 
-def build_contexts(database: Path, catalog: Catalog) -> dict[str, dict]:
+def build_contexts(
+    database: Path, catalog: Catalog, groups: tuple[str, ...] = GROUPS,
+) -> dict[str, dict]:
     uri = f"{database.resolve().as_uri()}?mode=ro"
     ddl_by_table = {}
     metadata_by_table = {}
@@ -34,14 +37,22 @@ def build_contexts(database: Path, catalog: Catalog) -> dict[str, dict]:
             ddl_by_table[table] = ddl
             metadata_by_table[table] = _structure(ddl, declared_types)
     schema = {"format": "metadata", "tables": metadata_by_table}
-    return {
+    semantics = catalog.business_context()
+    contexts = {
         "A": {"schema": {"format": "ddl", "tables": ddl_by_table}},
         "B": {"schema": schema},
         "C": {
             "schema": schema,
-            "business_semantics": catalog.business_context(),
+            "business_semantics": semantics,
         },
     }
+    for group, omitted in ABLATIONS.items():
+        if group in groups:
+            contexts[group] = {
+                "schema": schema,
+                "business_semantics": {key: value for key, value in semantics.items() if key != omitted},
+            }
+    return {group: contexts[group] for group in groups}
 
 
 def _structure(ddl: str, declared_types: dict[str, str]) -> dict:

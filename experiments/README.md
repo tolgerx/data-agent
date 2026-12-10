@@ -21,3 +21,14 @@ A 组使用建表语句，B 组使用同一批表的结构化元数据，C 组�
 判分命令复用快照并执行本地参考 SQL，无需模型配置。结果列按位置比较，保留重复行和空值，按 `ordered` 决定是否比较行顺序，`abs_tolerance` 指定绝对数值容差。参考答案标记 `boundary_check` 时，通过 `--boundary-db` 传入边界库。报告单独列出边界复核结果，真实数据执行准确率按真实库计算。快照与报告使用新文件名，避免覆盖前次运行。
 
 参考 SQL 和模型 SQL 共用单条查询时间上限，离线判分默认 10 秒。可用 `--query-timeout` 调整，正式实验各组使用同一上限，实际值写入判分报告。
+
+需要运行单因素消融时，可在 `eval generate` 上通过 `--groups` 指定实验组，例如 `--groups C,C_no_metrics,C_no_values`，`eval score` 会自动按快照清单中的组别汇总结果。
+
+## 运行 C+_exec / C+_sem 与等预算修正对照
+
+复用已冻结的首次快照（默认取 `--source-group C`），分别生成 `c_plus_exec`（仅 SQLite 执行错误反馈）、`c_plus_sem`（执行错误 + `semantic_diagnostics` 静态语义诊断）及触发子集上的 `equal_budget_recheck`（1 次通用复核）：
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<题目.jsonl>' --first-pass workspace/eval/first-pass.jsonl --snapshot workspace/eval/repair.jsonl
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair score --db '<数据库快照>' --catalog '<语义目录.json>' --first-pass workspace/eval/first-pass.jsonl --repair-snapshot workspace/eval/repair.jsonl --references '<参考答案.jsonl>' --boundary-db workspace/olist_boundary.sqlite --report workspace/eval/repair-scores.json
+```

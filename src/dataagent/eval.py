@@ -13,8 +13,8 @@ from pathlib import Path
 from openai import OpenAI
 
 from .catalog import Catalog
-from .eval_context import GROUPS, build_contexts
-from .eval_inputs import load_cases, read_jsonl, select_answerable
+from .eval_context import ABLATIONS, GROUPS, build_contexts
+from .eval_inputs import comma_separated, load_cases, read_jsonl, select_answerable, validate_choices
 from .eval_results import equivalent
 from .model import SYSTEM_PROMPT, ModelCall, ModelError, openai_generator
 from .sqlite_query import QueryError, QueryResult, SQLiteQuery
@@ -23,6 +23,7 @@ from .sqlite_query import QueryError, QueryResult, SQLiteQuery
 FORMAT_VERSION = 1
 DEFAULT_TOLERANCE = 1e-8
 DEFAULT_QUERY_TIMEOUT = 10.0
+AVAILABLE_GROUPS = (*GROUPS, *ABLATIONS)
 
 
 @dataclass(frozen=True)
@@ -51,11 +52,12 @@ def write_line(target, row: dict) -> None:
 
 
 def generate_snapshot(args, catalog: Catalog) -> dict:
+    groups = validate_choices(getattr(args, "groups", GROUPS), AVAILABLE_GROUPS, "groups")
     database_sha256 = database_hash(args.db)
     catalog_sha256 = file_hash(args.catalog)
     cases = select_answerable(args.questions, args.split, args.dataset)
     questions = {identifier: row["question"] for identifier, row in cases.items()}
-    contexts = build_contexts(args.db, catalog)
+    contexts = build_contexts(args.db, catalog, groups)
     base_url = os.environ.get("LLM_BASE_URL")
     api_key = os.environ.get("LLM_API_KEY")
     model = os.environ.get("LLM_MODEL_NAME")
@@ -77,6 +79,7 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         "thinking": "disabled" if args.disable_thinking else "provider_default",
         "system_prompt": SYSTEM_PROMPT,
         "contexts": contexts,
+        "groups": list(groups),
         "questions": questions,
         "split": next(iter(cases.values())).get("split"),
         "dataset": next(iter(cases.values())).get("database"),
@@ -93,7 +96,7 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
             record_call=calls.append,
         )
         for identifier, question in questions.items():
-            for group in GROUPS:
+            for group in groups:
                 calls.clear()
                 draft, error = None, None
                 try:
@@ -114,7 +117,7 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
     return {
         "snapshot": str(args.snapshot.resolve()),
         "questions": len(questions),
-        "attempts": len(questions) * len(GROUPS),
+        "attempts": len(questions) * len(groups),
     }
 
 
@@ -130,7 +133,9 @@ def load_snapshot(path: Path):
     ):
         raise ValueError("首次输出快照未完成或版本不受支持。")
     manifest, attempts = rows[0], rows[1:-1]
-    keys = {(identifier, group) for identifier in manifest["questions"] for group in GROUPS}
+    groups = validate_choices(manifest.get("groups", GROUPS), AVAILABLE_GROUPS, "groups")
+    manifest["groups"] = list(groups)
+    keys = {(identifier, group) for identifier in manifest["questions"] for group in groups}
     actual_keys = {(row.get("id"), row.get("group")) for row in attempts}
     if (
         keys != actual_keys
@@ -246,7 +251,7 @@ def score_snapshot(args, catalog: Catalog) -> dict:
         })
 
     summary = {}
-    for group in GROUPS:
+    for group in manifest["groups"]:
         counts = Counter(row["outcome"] for row in scores if row["group"] == group)
         calls = [row["call"] for row in attempts if row["group"] == group]
         tokens = [call["total_tokens"] for call in calls if call["total_tokens"] is not None]
@@ -316,6 +321,7 @@ def main() -> int:
     generation.add_argument("--questions", type=Path, required=True, help="按实验契约编制的题目 JSONL")
     generation.add_argument("--split", choices=("dev", "test"))
     generation.add_argument("--dataset", help="题目 JSONL 中的 database 字段")
+    generation.add_argument("--groups", type=comma_separated, default=GROUPS)
     temperature = generation.add_mutually_exclusive_group()
     temperature.add_argument("--temperature", type=float, default=0.0)
     temperature.add_argument("--provider-default-temperature", action="store_true")
