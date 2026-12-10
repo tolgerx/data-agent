@@ -23,7 +23,7 @@
 
 - **等预算复核对照（Equal-Budget Control）**：在语义诊断实际触发的同一批 `C` 首次 SQL 子集上，各追加 **1 次**模型调用，对比“通用复核提示（不指出具体口径错误）”与“具体语义诊断反馈”，区分“多调用一次模型”与“诊断信息本身”的贡献。
 - **单因素消融**：在 `C` 上分别单独移除指标口径（`C - metrics`）与值域映射（`C - value_mappings`），在相同适用子集上对比首次生成准确率与逐题变化。
-- **修正前置试点**：首轮 DeepSeek Flash 的 `C` 组在真实库和边界库均通过。下一轮在开发集上补一档更轻的模型，或增加需要多步推导的题目，观察自然出现的业务语义错误。查询生成对照中的多步题须能用单条 SQL 表达。取得错例后，冻结同一批 `C` 首次输出，再运行 `C+_exec`、`C+_sem` 和等预算复核。每档模型和题集各自报告组内配对结果。
+- **修正前置试点（主对照与模型分档）**：同代“轻量基线 vs 强模型”主对照采用 **Gemini 4** 家族（`gemini-4-hydrogen` 作为轻量基线 vs `gemini-4-neon` 作为强模型，统一设 `temperature=0`、`reasoning_effort="low"`）；早期已归档的 DeepSeek 运行（`deepseek-flash` 即 `DeepSeek-V4.1-Flash-1017` vs `deepseek-v4-pro` V4.0）因存在跨小版本错位，仅保留作为跨家族补充参考，不作为同代强弱对照。开发集上收集自然出现的业务语义错误后，冻结同一批 `C`（或消融对照 `C_no_metrics`）首次输出，再运行 `C+_exec`、`C+_sem` 和等预算复核。每档模型和题集各自报告组内配对结果。
 
 ## 3. 评测指标与结果核算
 
@@ -122,14 +122,14 @@
 ### 5.3 评测 CLI 调用约定（`src/dataagent/eval.py` 与 `src/dataagent/eval_repair.py`）
 
 ```powershell
-# 1) 仅加载 questions.jsonl（支持 --split、--dataset 与 --groups 消融筛选），生成并冻结首次输出快照（默认 temperature=0）
-.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --split dev --dataset olist --groups A,B,C --snapshot workspace/eval/first-pass.jsonl
+# 1) 仅加载 questions.jsonl（支持 --split、--dataset、--groups 消融筛选，以及 --reasoning-effort low / --request-timeout），生成并冻结首次输出快照（默认 temperature=0）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --split dev --dataset olist --groups A,B,C --reasoning-effort low --request-timeout 60 --snapshot workspace/eval/first-pass.jsonl
 
 # 2) 离线加载 references.jsonl 对首次快照判分（不调用模型，校验 SHA-256 一致性；存在 boundary_check=true 时需传 --boundary-db，默认 --query-timeout 10 秒）
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval score --db '<数据库快照>' --catalog '<语义目录.json>' --references '<references.jsonl>' --boundary-db workspace/olist_boundary.sqlite --snapshot workspace/eval/first-pass.jsonl --report workspace/eval/scores.json
 
-# 3) 复用冻结的首次输出，运行 c_plus_exec / c_plus_sem / equal_budget_recheck 有限修正生成（不读取 references.jsonl）
-.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --first-pass workspace/eval/first-pass.jsonl --source-group C --snapshot workspace/eval/repair.jsonl
+# 3) 复用冻结的首次输出，运行 c_plus_exec / c_plus_sem / equal_budget_recheck 有限修正生成（不读取 references.jsonl；自动继承首次快照的 reasoning_effort，支持 --request-timeout）
+.\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<questions.jsonl>' --first-pass workspace/eval/first-pass.jsonl --source-group C --request-timeout 60 --snapshot workspace/eval/repair.jsonl
 
 # 4) 离线加载 references.jsonl 对修正快照配对判分（输出 fixed / regressed / false_positives / undecidable_count 与触发子集等预算对比）
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair score --db '<数据库快照>' --catalog '<语义目录.json>' --first-pass workspace/eval/first-pass.jsonl --repair-snapshot workspace/eval/repair.jsonl --references '<references.jsonl>' --boundary-db workspace/olist_boundary.sqlite --report workspace/eval/repair-scores.json

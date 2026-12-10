@@ -16,13 +16,14 @@ from .catalog import Catalog
 from .eval_context import ABLATIONS, GROUPS, build_contexts
 from .eval_inputs import comma_separated, load_cases, read_jsonl, select_answerable, validate_choices
 from .eval_results import equivalent
-from .model import SYSTEM_PROMPT, ModelCall, ModelError, openai_generator
+from .model import REASONING_EFFORTS, SYSTEM_PROMPT, ModelCall, ModelError, openai_generator
 from .sqlite_query import QueryError, QueryResult, SQLiteQuery
 
 
 FORMAT_VERSION = 1
 DEFAULT_TOLERANCE = 1e-8
 DEFAULT_QUERY_TIMEOUT = 10.0
+DEFAULT_REQUEST_TIMEOUT = 60.0
 AVAILABLE_GROUPS = (*GROUPS, *ABLATIONS)
 
 
@@ -66,6 +67,14 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
     temperature = None if args.provider_default_temperature else args.temperature
     if temperature is not None and (not math.isfinite(temperature) or not 0 <= temperature <= 2):
         raise ValueError("temperature 须为 0 到 2 之间的有限数值。")
+    reasoning_effort = getattr(args, "reasoning_effort", None)
+    if args.disable_thinking and reasoning_effort is not None:
+        raise ValueError("disable_thinking 与 reasoning_effort 不能同时启用。")
+    if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
+        raise ValueError(f"reasoning_effort 须为 {', '.join(REASONING_EFFORTS)} 之一。")
+    request_timeout = getattr(args, "request_timeout", DEFAULT_REQUEST_TIMEOUT)
+    if not math.isfinite(request_timeout) or request_timeout <= 0:
+        raise ValueError("request-timeout 须为大于 0 的有限数值。")
 
     manifest = {
         "type": "manifest",
@@ -77,6 +86,7 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         "model": model,
         "temperature": temperature,
         "thinking": "disabled" if args.disable_thinking else "provider_default",
+        "reasoning_effort": reasoning_effort,
         "system_prompt": SYSTEM_PROMPT,
         "contexts": contexts,
         "groups": list(groups),
@@ -87,13 +97,13 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
     }
     with (
         args.snapshot.open("x", encoding="utf-8", buffering=1) as target,
-        OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=30) as client,
+        OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=request_timeout) as client,
     ):
         write_line(target, manifest)
         calls: list[ModelCall] = []
         generate = openai_generator(
             client, model, temperature=temperature, disable_thinking=args.disable_thinking,
-            record_call=calls.append,
+            reasoning_effort=reasoning_effort, record_call=calls.append,
         )
         for identifier, question in questions.items():
             for group in groups:
@@ -325,8 +335,17 @@ def main() -> int:
     temperature = generation.add_mutually_exclusive_group()
     temperature.add_argument("--temperature", type=float, default=0.0)
     temperature.add_argument("--provider-default-temperature", action="store_true")
-    generation.add_argument(
+    thinking = generation.add_mutually_exclusive_group()
+    thinking.add_argument(
         "--disable-thinking", action="store_true", help="关闭支持 DeepSeek thinking 参数的模型推理模式"
+    )
+    thinking.add_argument(
+        "--reasoning-effort", choices=REASONING_EFFORTS, default=None,
+        help="控制支持 reasoning_effort 的模型推理强度（如 Gemini 4 推荐 low）",
+    )
+    generation.add_argument(
+        "--request-timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
+        help=f"单次模型 API 请求超时秒数（默认 {DEFAULT_REQUEST_TIMEOUT:g} 秒）",
     )
     scoring.add_argument(
         "--references", type=Path, required=True,

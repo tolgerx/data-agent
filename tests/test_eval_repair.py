@@ -342,3 +342,49 @@ class RepairEvaluationTests(unittest.TestCase):
         pairs = report["triggered_subset"]["real"]["comparisons"]
         self.assertEqual(pairs["c_plus_sem_first_repair"]["questions"], 0)
         self.assertEqual(pairs["c_plus_sem_final"]["questions"], 1)
+
+    def test_repair_inherits_reasoning_effort_and_accepts_request_timeout(self):
+        self.generate_first_pass(
+            {"freight": "商品成交额"},
+            lambda *_: sql_draft(FREIGHT),
+            "C",
+            "--reasoning-effort", "low",
+            "--request-timeout", "75",
+        )
+        bodies = []
+
+        def respond(request):
+            body = json.loads(request.content)
+            bodies.append(body)
+            return Response(200, json={
+                "model": "gemini-4-hydrogen",
+                "choices": [{"message": {"role": "assistant", "content": json.dumps(sql_draft(AMOUNT))}}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17},
+            })
+
+        client = OpenAI(
+            base_url=self.environment["LLM_BASE_URL"],
+            api_key=self.environment["LLM_API_KEY"],
+            http_client=Client(transport=MockTransport(respond)),
+        )
+        with (
+            patch.dict("os.environ", self.environment),
+            patch.object(eval_repair, "OpenAI", return_value=client) as openai_cls,
+            patch.object(eval_repair, "read_references", side_effect=AssertionError("repair loaded references")),
+        ):
+            self.cli(
+                eval_repair, "generate",
+                "--questions", str(self.questions),
+                "--first-pass", str(self.first_pass),
+                "--snapshot", str(self.repair_snapshot),
+                "--modes", SEM,
+                "--request-timeout", "90",
+            )
+
+        self.assertEqual(openai_cls.call_args.kwargs["timeout"], 90.0)
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(bodies[0]["reasoning_effort"], "low")
+        self.assertNotIn("thinking", bodies[0])
+        manifest, *_ = read_jsonl(self.repair_snapshot)
+        self.assertEqual(manifest["reasoning_effort"], "low")
+        self.assertEqual(manifest["thinking"], "provider_default")

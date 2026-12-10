@@ -14,11 +14,11 @@ from openai import OpenAI
 
 from .catalog import Catalog
 from .eval import (
-    DEFAULT_QUERY_TIMEOUT, database_hash, expected_result, file_hash, load_snapshot,
+    DEFAULT_QUERY_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, database_hash, expected_result, file_hash, load_snapshot,
     read_references, score_sql, write_line,
 )
 from .eval_inputs import comma_separated, read_jsonl, select_answerable, validate_choices
-from .model import Attempt, ModelCall, ModelError, SYSTEM_PROMPT, openai_generator
+from .model import Attempt, ModelCall, ModelError, REASONING_EFFORTS, SYSTEM_PROMPT, openai_generator
 from .semantic_diagnostics import diagnose_sql
 from .sqlite_query import QueryError, SQLiteQuery
 
@@ -129,12 +129,21 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         raise ValueError("temperature 须为 0 到 2 之间的有限数值。")
     model = frozen["model"]
     disable_thinking = frozen.get("thinking") == "disabled"
+    reasoning_effort = frozen.get("reasoning_effort")
+    if disable_thinking and reasoning_effort is not None:
+        raise ValueError("disable_thinking 与 reasoning_effort 不能同时启用。")
+    if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
+        raise ValueError(f"reasoning_effort 须为 {', '.join(REASONING_EFFORTS)} 之一。")
+    request_timeout = getattr(args, "request_timeout", DEFAULT_REQUEST_TIMEOUT)
+    if not math.isfinite(request_timeout) or request_timeout <= 0:
+        raise ValueError("request-timeout 须为大于 0 的有限数值。")
     executor = SQLiteQuery(args.db, catalog, timeout_seconds=args.query_timeout)
     manifest = {
         "type": "manifest", "version": FORMAT_VERSION, **fingerprints,
         "questions_sha256": questions_sha256, "questions": questions, "modes": list(modes),
         "source_group": args.source_group, "split": frozen.get("split"), "dataset": frozen.get("dataset"),
         "model": model, "temperature": temperature, "thinking": frozen.get("thinking", "provider_default"),
+        "reasoning_effort": reasoning_effort,
         "system_prompt": SYSTEM_PROMPT, "context": context, "recheck_instruction": RECHECK_INSTRUCTION,
         "repairs": args.repairs, "query_timeout_seconds": args.query_timeout,
     }
@@ -152,10 +161,12 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
                     raise ValueError("请设置 LLM_BASE_URL 和 LLM_API_KEY。")
                 if os.environ.get("LLM_MODEL_NAME", model) != model:
                     raise ValueError("LLM_MODEL_NAME 须与首次输出快照的模型一致。")
-                client = stack.enter_context(OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=30))
+                client = stack.enter_context(
+                    OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=request_timeout)
+                )
                 generator = openai_generator(
                     client, model, temperature=temperature, disable_thinking=disable_thinking,
-                    record_call=calls.append,
+                    reasoning_effort=reasoning_effort, record_call=calls.append,
                 )
             calls.clear()
             draft, error = None, None
@@ -431,6 +442,10 @@ def main() -> int:
     temperature = generation.add_mutually_exclusive_group()
     temperature.add_argument("--temperature", type=float)
     temperature.add_argument("--provider-default-temperature", action="store_true")
+    generation.add_argument(
+        "--request-timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
+        help=f"单次模型 API 请求超时秒数（默认 {DEFAULT_REQUEST_TIMEOUT:g} 秒）",
+    )
     for name in ("repair-snapshot", "references", "report"):
         scoring.add_argument(f"--{name}", type=Path, required=True)
     scoring.add_argument("--boundary-db", type=Path)

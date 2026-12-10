@@ -8,7 +8,22 @@
 
 在当前终端设置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL_NAME`。评测默认使用 `temperature=0`，也可以通过 `--provider-default-temperature` 使用服务端默认值。
 
-DeepSeek 模型可用 `--disable-thinking` 关闭推理模式。快照记录实际请求的模式与参数。同一次 A/B/C 运行共用一套配置。
+DeepSeek 模型可用 `--disable-thinking` 关闭推理模式；Gemini 4 等支持标准 OpenAI `reasoning_effort` 的模型可使用 `--reasoning-effort low`（与 `--disable-thinking` 互斥），并可通过 `--request-timeout` 调整单次模型请求超时（默认 60 秒）。快照记录实际请求的模式与参数。同一次 A/B/C 运行共用一套配置。
+
+### Gemini 4 预检探活与环境变量设置（PowerShell）
+
+同代强弱对照主实验采用 `gemini-4-hydrogen`（轻量基线）与 `gemini-4-neon`（强模型），均开启 `--reasoning-effort low`。在 `.env` 中填好 `GEMINI_API_KEY` 后，先用 1 条请求探活再开跑：
+
+```powershell
+# 1) 1 条请求探活（默认读取 .env 中的 GEMINI_BASE_URL 与 GEMINI_API_KEY）
+D:\grad-thesis\.venv\Scripts\python.exe -X utf8 scripts/probe_llm.py --model gemini-4-hydrogen --reasoning-effort low
+D:\grad-thesis\.venv\Scripts\python.exe -X utf8 scripts/probe_llm.py --model gemini-4-neon --reasoning-effort low
+
+# 2) 在当前终端将 GEMINI_* 映射为评测器读取的 LLM_*（示例为 gemini-4-hydrogen）
+$env:LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+$env:LLM_API_KEY = (Get-Content .env | Where-Object { $_ -match '^GEMINI_API_KEY=' } | ForEach-Object { $_.Split('=', 2)[1] })
+$env:LLM_MODEL_NAME = "gemini-4-hydrogen"
+```
 
 ```powershell
 New-Item -ItemType Directory -Force workspace/eval
@@ -26,7 +41,7 @@ A 组使用建表语句，B 组使用同一批表的结构化元数据，C 组�
 
 ## 运行 C+_exec / C+_sem 与等预算修正对照
 
-复用已冻结的首次快照（默认取 `--source-group C`），分别生成 `c_plus_exec`（仅 SQLite 执行错误反馈）、`c_plus_sem`（执行错误 + `semantic_diagnostics` 静态语义诊断）及触发子集上的 `equal_budget_recheck`（1 次通用复核）：
+复用已冻结的首次快照（默认取 `--source-group C`），自动继承首次快照里的 `temperature`、`thinking` 与 `reasoning_effort`，分别生成 `c_plus_exec`（仅 SQLite 执行错误反馈）、`c_plus_sem`（执行错误 + `semantic_diagnostics` 静态语义诊断）及触发子集上的 `equal_budget_recheck`（1 次通用复核），可用 `--request-timeout` 设置单次请求超时（默认 60 秒）：
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent.eval_repair generate --db '<数据库快照>' --catalog '<语义目录.json>' --questions '<题目.jsonl>' --first-pass workspace/eval/first-pass.jsonl --snapshot workspace/eval/repair.jsonl

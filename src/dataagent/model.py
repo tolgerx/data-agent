@@ -48,6 +48,8 @@ class ModelError(Exception):
     pass
 
 
+REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+
 SYSTEM_PROMPT = """你是订单数据库的中文查询助手。依据提供的数据库结构和业务信息回答问题。
 只使用提供的表和字段。遵循列出的业务口径，尤其是过滤条件、去重粒度和金额单位。
 生成单条以 SELECT 或 WITH 开头的只读 SQLite SQL，返回一个 JSON 对象：
@@ -64,8 +66,14 @@ def openai_generator(
     *,
     temperature: float | None = None,
     disable_thinking: bool = False,
+    reasoning_effort: str | None = None,
     record_call: Callable[[ModelCall], None] | None = None,
 ) -> OpenAIGenerator:
+    if disable_thinking and reasoning_effort is not None:
+        raise ValueError("disable_thinking 与 reasoning_effort 不能同时启用。")
+    if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
+        raise ValueError(f"reasoning_effort 须为 {', '.join(REASONING_EFFORTS)} 之一。")
+
     def generate(
         question: str, context: PromptContext, previous: Attempt | None, *,
         attempts: list[Attempt] | None = None, instruction: str | None = None,
@@ -91,6 +99,7 @@ def openai_generator(
             response = client.chat.completions.create(
                 model=model,
                 temperature=omit if temperature is None else temperature,
+                reasoning_effort=omit if reasoning_effort is None else reasoning_effort,
                 extra_body={"thinking": {"type": "disabled"}} if disable_thinking else None,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},

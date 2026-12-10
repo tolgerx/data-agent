@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -228,6 +228,67 @@ class BaselineTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "同时出现在"):
             select_answerable(questions, "dev", None)
+
+    def test_reasoning_effort_and_request_timeout_and_mutual_exclusion(self):
+        questions = self.directory / "questions.jsonl"
+        questions.write_text(
+            '{"id":"q1","split":"dev","database":"olist","question":"订单共几笔？"}\n',
+            encoding="utf-8",
+        )
+        bodies = []
+
+        def respond(request):
+            bodies.append(json.loads(request.content))
+            return Response(200, json={
+                "model": "gemini-4-hydrogen",
+                "choices": [{"message": {"role": "assistant", "content": '{"action":"sql","sql":"SELECT COUNT(*) FROM orders"}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+            })
+
+        client = OpenAI(
+            base_url="https://model.example/v1",
+            api_key="test-key",
+            http_client=Client(transport=MockTransport(respond)),
+        )
+        common = [
+            "--db", str(self.database), "--catalog", str(DEMO_CATALOG),
+            "--snapshot", str(self.snapshot), "--questions", str(questions),
+            "--split", "dev", "--dataset", "olist", "--groups", "C",
+        ]
+        with (
+            patch.dict("os.environ", {
+                "LLM_BASE_URL": "https://model.example/v1",
+                "LLM_API_KEY": "test-key",
+                "LLM_MODEL_NAME": "gemini-4-hydrogen",
+            }),
+            patch("src.dataagent.eval.OpenAI", return_value=client) as openai_cls,
+            patch.object(sys, "argv", [
+                "eval", "generate", *common, "--reasoning-effort", "low", "--request-timeout", "90",
+            ]),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main(), 0)
+
+        self.assertEqual(openai_cls.call_args.kwargs["timeout"], 90.0)
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(bodies[0]["reasoning_effort"], "low")
+        self.assertNotIn("thinking", bodies[0])
+        manifest, _ = load_snapshot(self.snapshot)
+        self.assertEqual(manifest["reasoning_effort"], "low")
+        self.assertEqual(manifest["thinking"], "provider_default")
+
+        conflict_snapshot = self.directory / "conflict.jsonl"
+        with (
+            patch.object(sys, "argv", [
+                "eval", "generate", "--db", str(self.database), "--catalog", str(DEMO_CATALOG),
+                "--snapshot", str(conflict_snapshot), "--questions", str(questions),
+                "--disable-thinking", "--reasoning-effort", "low",
+            ]),
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            main()
+        self.assertFalse(conflict_snapshot.exists())
 
 
 class ResultComparisonTests(unittest.TestCase):
