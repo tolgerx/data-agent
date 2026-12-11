@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -365,7 +366,7 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(huge_session.status_code, 413)
 
-        # 4. Daily global cap, X-Real-IP precedence over forged X-Forwarded-For, and concurrency slot
+        # 4. Daily global cap, per-IP chat lock vs global concurrency slot, strict X-Real-IP, read RPM & visitor LRU
         env_path = self.root / "hardened.env"
         env_path.write_text(
             "LLM_BASE_URL=https://api.deepseek.com\n"
@@ -373,7 +374,10 @@ class ServerTests(unittest.TestCase):
             "RATE_LIMIT_RPM=10\n"
             "GLOBAL_RATE_LIMIT_RPM=10\n"
             "DAILY_LLM_LIMIT=2\n"
-            "MAX_CONCURRENT_CHATS=1\n",
+            "MAX_CONCURRENT_CHATS=1\n"
+            "MAX_CONCURRENT_CHATS_PER_IP=1\n"
+            "READ_RATE_LIMIT_RPM=3\n"
+            "MAX_VISITOR_DIRS=2\n",
             encoding="utf-8",
         )
         started = threading.Event()
@@ -394,6 +398,7 @@ class ServerTests(unittest.TestCase):
                 semantic_index=semantic_index,
             )
 
+        sessions_dir = self.root / "sessions_hardened"
         app = create_app(
             self.db,
             OLIST_CATALOG,
@@ -402,7 +407,7 @@ class ServerTests(unittest.TestCase):
             replay_dir=self.replay_dir,
             static_dir=self.root / "missing_static",
             runs_dir=self.root / "runs_hardened",
-            sessions_dir=self.root / "sessions_hardened",
+            sessions_dir=sessions_dir,
             orchestrator_factory=blocking_factory,
         )
         client = TestClient(app)
@@ -423,7 +428,15 @@ class ServerTests(unittest.TestCase):
         t.start()
         self.assertTrue(started.wait(timeout=3))
 
-        # Second concurrent request must get 503 while first slot is active (and must not burn daily quota)
+        # Same IP firing 2nd concurrent chat -> 429 (MAX_CONCURRENT_CHATS_PER_IP=1)
+        same_ip_busy = client.post(
+            "/api/chat/stream",
+            headers={"X-Real-IP": "1.1.1.1"},
+            json={"message": "同IP并发占坑", "model": "deepseek-flash"},
+        )
+        self.assertEqual(same_ip_busy.status_code, 429)
+
+        # Different IP firing while global slot is full -> 503 (MAX_CONCURRENT_CHATS=1, must not burn daily quota)
         busy = client.post(
             "/api/chat/stream",
             headers={"X-Real-IP": "9.9.9.9"},
@@ -451,9 +464,12 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(daily_capped.status_code, 429)
 
-        # X-Real-IP takes precedence over forged X-Forwarded-For for per-IP rate limiting
+        # Forged X-Forwarded-For without X-Real-IP is completely ignored; X-Real-IP takes precedence
         spoof_env = self.root / "spoof.env"
-        spoof_env.write_text("RATE_LIMIT_RPM=1\nMAX_CONCURRENT_CHATS=4\n", encoding="utf-8")
+        spoof_env.write_text(
+            "RATE_LIMIT_RPM=1\nMAX_CONCURRENT_CHATS=4\nMAX_CONCURRENT_CHATS_PER_IP=4\nREAD_RATE_LIMIT_RPM=100\n",
+            encoding="utf-8",
+        )
         spoof_app = create_app(
             self.db,
             OLIST_CATALOG,
@@ -470,7 +486,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(
             spoof_client.post(
                 "/api/chat/stream",
-                headers={"X-Real-IP": "7.7.7.7", "X-Forwarded-For": "8.8.8.1"},
+                headers={"X-Forwarded-For": "8.8.8.1"},
                 json={"message": "第一次", "model": "deepseek-flash"},
             ).status_code,
             200,
@@ -478,8 +494,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(
             spoof_client.post(
                 "/api/chat/stream",
-                headers={"X-Real-IP": "7.7.7.7", "X-Forwarded-For": "8.8.8.2"},
+                headers={"X-Forwarded-For": "8.8.8.2"},
                 json={"message": "伪造XFF重试", "model": "deepseek-flash"},
             ).status_code,
             429,
         )
+
+        # Read endpoint throttling (READ_RATE_LIMIT_RPM=3 on hardened client)
+        for idx in range(3):
+            self.assertEqual(
+                client.get("/api/sessions", headers={"X-Real-IP": "10.0.0.1"}).status_code,
+                200,
+                f"read #{idx + 1} should pass",
+            )
+        self.assertEqual(
+            client.get("/api/sessions", headers={"X-Real-IP": "10.0.0.1"}).status_code,
+            429,
+        )
+
+        # Visitor directory LRU eviction (MAX_VISITOR_DIRS=2)
+        for cid in ("vis_1", "vis_2", "vis_3"):
+            time.sleep(0.02)
+            resp = client.put(
+                "/api/sessions/s1",
+                headers={"X-Real-IP": "10.0.0.2", "X-Client-Id": cid},
+                json={"title": cid, "turns": []},
+            )
+            self.assertEqual(resp.status_code, 200)
+        self.assertFalse((sessions_dir / "vis_1").exists())
+        self.assertTrue((sessions_dir / "vis_2").exists())
+        self.assertTrue((sessions_dir / "vis_3").exists())

@@ -14,7 +14,7 @@ from time import monotonic
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from pydantic import BaseModel, Field
@@ -210,10 +210,14 @@ def create_app(
     spec_by_id = {spec["id"]: spec for spec in _MODEL_SPECS}
     rate_lock = threading.Lock()
     rate_buckets: dict[str, list[float]] = {}
+    read_buckets: dict[str, list[float]] = {}
     write_buckets: dict[str, list[float]] = {}
     daily_state = {"day": "", "count": 0}
     chat_lock = threading.Lock()
+    sessions_lock = threading.Lock()
     active_chats = 0
+    active_chats_by_ip: dict[str, int] = {}
+    active_requests_by_ip: dict[str, int] = {}
 
     def _expected_access_code() -> str | None:
         env_values = _load_env_file(env_file)
@@ -244,8 +248,7 @@ def create_app(
         real_ip = request.headers.get("X-Real-IP", "").strip()
         if real_ip:
             return real_ip
-        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        return forwarded or (request.client.host if request.client else "unknown")
+        return request.client.host if request.client else "unknown"
 
     def _check_sliding_window(
         buckets: dict[str, list[float]],
@@ -344,6 +347,68 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+
+    class _IpTrafficGuardMiddleware:
+        def __init__(self, asgi_app):
+            self.app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+
+            real_ip = ""
+            for key, value in scope.get("headers") or ():
+                if key.lower() == b"x-real-ip":
+                    real_ip = value.decode("latin-1").strip()
+                    break
+            client_ip = real_ip or ((scope.get("client") or ("unknown", 0))[0] or "unknown")
+            path = scope.get("path", "")
+            method = (scope.get("method") or "GET").upper()
+
+            if path == "/api/health" and not real_ip and client_ip in ("127.0.0.1", "::1", "localhost"):
+                await self.app(scope, receive, send)
+                return
+
+            if method in ("GET", "HEAD"):
+                read_rpm = _int_setting("READ_RATE_LIMIT_RPM", 180)
+                if read_rpm > 0:
+                    try:
+                        _check_sliding_window(
+                            read_buckets,
+                            client_ip,
+                            read_rpm,
+                            detail="请求过于频繁，请稍后再试。",
+                        )
+                    except HTTPException as exc:
+                        resp = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+                        await resp(scope, receive, send)
+                        return
+
+            max_per_ip_req = _int_setting("MAX_CONCURRENT_PER_IP_REQUESTS", 12)
+            acquired = False
+            if max_per_ip_req > 0:
+                with chat_lock:
+                    current = active_requests_by_ip.get(client_ip, 0)
+                    if current >= max_per_ip_req:
+                        resp = JSONResponse(status_code=429, content={"detail": "当前连接数过多，请稍后再试。"})
+                        await resp(scope, receive, send)
+                        return
+                    active_requests_by_ip[client_ip] = current + 1
+                    acquired = True
+
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                if acquired:
+                    with chat_lock:
+                        rem = active_requests_by_ip.get(client_ip, 0) - 1
+                        if rem > 0:
+                            active_requests_by_ip[client_ip] = rem
+                        else:
+                            active_requests_by_ip.pop(client_ip, None)
+
+    app.add_middleware(_IpTrafficGuardMiddleware)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -458,14 +523,29 @@ def create_app(
         if len(body.turns) > 80:
             raise HTTPException(status_code=400, detail="单次会话轮次超出上限。")
         target_dir = _resolve_sessions_dir(request)
-        if target_dir != sessions_dir and not target_dir.exists() and sessions_dir.is_dir():
-            visitor_dirs = [d for d in sessions_dir.iterdir() if d.is_dir()]
-            if len(visitor_dirs) >= 200:
-                raise HTTPException(status_code=503, detail="访客会话目录数量已达上限。")
-        target_dir.mkdir(parents=True, exist_ok=True)
-        session_path = target_dir / f"{session_id}.json"
-        if not session_path.is_file() and sum(1 for _ in target_dir.glob("*.json")) >= 50:
-            raise HTTPException(status_code=429, detail="单个访客会话数量已达上限。")
+        with sessions_lock:
+            if target_dir != sessions_dir and not target_dir.exists() and sessions_dir.is_dir():
+                max_visitors = _int_setting("MAX_VISITOR_DIRS", 200)
+                if max_visitors > 0:
+                    visitor_dirs = [d for d in sessions_dir.iterdir() if d.is_dir()]
+                    if len(visitor_dirs) >= max_visitors:
+                        def _last_active(path: Path) -> float:
+                            mtimes = [path.stat().st_mtime]
+                            for item in path.glob("*.json"):
+                                try:
+                                    mtimes.append(item.stat().st_mtime)
+                                except OSError:
+                                    pass
+                            return max(mtimes)
+
+                        visitor_dirs.sort(key=_last_active)
+                        evict_count = len(visitor_dirs) - max_visitors + 1
+                        for stale in visitor_dirs[:evict_count]:
+                            shutil.rmtree(stale, ignore_errors=True)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            session_path = target_dir / f"{session_id}.json"
+            if not session_path.is_file() and sum(1 for _ in target_dir.glob("*.json")) >= 50:
+                raise HTTPException(status_code=429, detail="单个访客会话数量已达上限。")
         now = datetime.now(timezone.utc).isoformat()
         created_at = now
         existing_title = None
@@ -620,17 +700,35 @@ def create_app(
         if orchestrator_factory is None and not (api_key and base_url):
             raise HTTPException(status_code=400, detail=f"模型 {model_id} 尚未配置 API Key。")
 
+        client_ip = _client_ip(request)
+        per_ip_conc = _int_setting("MAX_CONCURRENT_CHATS_PER_IP", 1)
         max_conc = _int_setting("MAX_CONCURRENT_CHATS", 4)
         with chat_lock:
+            ip_active = active_chats_by_ip.get(client_ip, 0)
+            if per_ip_conc > 0 and ip_active >= per_ip_conc:
+                raise HTTPException(
+                    status_code=429,
+                    detail="当前已有正在进行的查询，请等待完成后再发新问题。",
+                )
             if max_conc > 0 and active_chats >= max_conc:
                 raise HTTPException(status_code=503, detail="当前并发查询较多，请稍后再试。")
             active_chats += 1
+            active_chats_by_ip[client_ip] = ip_active + 1
+
+        def _release_chat_slot() -> None:
+            nonlocal active_chats
+            with chat_lock:
+                active_chats = max(0, active_chats - 1)
+                rem = active_chats_by_ip.get(client_ip, 0) - 1
+                if rem > 0:
+                    active_chats_by_ip[client_ip] = rem
+                else:
+                    active_chats_by_ip.pop(client_ip, None)
 
         try:
             _enforce_rate_limit(request)
         except Exception:
-            with chat_lock:
-                active_chats = max(0, active_chats - 1)
+            _release_chat_slot()
             raise
 
         sanitized_history: list[dict[str, Any]] = []
@@ -736,8 +834,7 @@ def create_app(
                         break
                     yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
             finally:
-                with chat_lock:
-                    active_chats = max(0, active_chats - 1)
+                _release_chat_slot()
 
         return StreamingResponse(
             event_stream(),
