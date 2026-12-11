@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { MotionConfig } from "motion/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, X } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { BrandMark } from "./components/BrandMark";
 import { ChatThread } from "./components/ChatThread";
 import { Header } from "./components/Header";
@@ -57,6 +58,22 @@ function makeTitleFromQuestion(text: string): string {
   return clean.length > 32 ? `${clean.slice(0, 32)}…` : clean || "新对话";
 }
 
+async function readErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (data && typeof data.detail === "string" && data.detail.trim()) {
+      return data.detail.trim();
+    }
+  } catch {}
+  if (res.status === 413) {
+    return "请求内容超出大小上限，建议精简内容或新建会话。";
+  }
+  if (res.status === 429) {
+    return "操作或请求过于频繁，请稍后再试。";
+  }
+  return fallback;
+}
+
 export default function App() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState("deepseek-flash");
@@ -79,6 +96,29 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    const clean = message.trim();
+    if (!clean) return;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), message: clean });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => getEffectiveScheme());
 
@@ -140,12 +180,17 @@ export default function App() {
           lockOnUnauthorized();
           return;
         }
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (res.status === 429 || res.status === 503) {
+            showToast(await readErrorDetail(res, "请求过于频繁，请稍后再试。"));
+          }
+          return;
+        }
         const data: { sessions: SessionSummary[] } = await res.json();
         setSessions(data.sessions ?? []);
       } catch {}
     },
-    [apiHeaders, lockOnUnauthorized]
+    [apiHeaders, lockOnUnauthorized, showToast]
   );
 
   const loadWorkspaceData = useCallback(
@@ -278,10 +323,14 @@ export default function App() {
         }
         if (res.ok) {
           await refreshSessions();
+        } else {
+          showToast(await readErrorDetail(res, "会话保存失败，请稍后重试。"));
         }
-      } catch {}
+      } catch {
+        showToast("会话保存失败，请检查网络连接。");
+      }
     },
-    [apiHeaders, lockOnUnauthorized, refreshSessions]
+    [apiHeaders, lockOnUnauthorized, refreshSessions, showToast]
   );
 
   const handleNewChat = () => {
@@ -300,14 +349,19 @@ export default function App() {
         lockOnUnauthorized();
         return;
       }
-      if (!res.ok) return;
+      if (!res.ok) {
+        showToast(await readErrorDetail(res, "加载会话失败，请稍后重试。"));
+        return;
+      }
       const detail: SessionDetail = await res.json();
       setActiveSessionId(detail.id);
       setTurns(detail.turns ?? []);
       if (detail.model && models.some((m) => m.id === detail.model && m.available)) {
         setSelectedModel(detail.model);
       }
-    } catch {}
+    } catch {
+      showToast("加载会话失败，请检查网络连接。");
+    }
   };
 
   const handleRenameSession = async (sessionId: string, title: string) => {
@@ -323,8 +377,12 @@ export default function App() {
       }
       if (res.ok) {
         await refreshSessions();
+      } else {
+        showToast(await readErrorDetail(res, "重命名失败，请稍后重试。"));
       }
-    } catch {}
+    } catch {
+      showToast("重命名失败，请检查网络连接。");
+    }
   };
 
   const handleDeleteSession = async (sessionId: string) => {
@@ -344,42 +402,57 @@ export default function App() {
           setTurns([]);
         }
         await refreshSessions();
+      } else {
+        showToast(await readErrorDetail(res, "删除会话失败，请稍后重试。"));
       }
-    } catch {}
+    } catch {
+      showToast("删除会话失败，请检查网络连接。");
+    }
   };
 
   const handleSelectReplay = async (caseId: string) => {
     if (isStreaming) return;
-    const res = await fetch(`/api/replay/cases/${encodeURIComponent(caseId)}`, {
-      headers: apiHeaders(),
-    });
-    if (res.status === 401) {
-      lockOnUnauthorized();
-      return;
+    try {
+      const res = await fetch(`/api/replay/cases/${encodeURIComponent(caseId)}`, {
+        headers: apiHeaders(),
+      });
+      if (res.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        showToast(await readErrorDetail(res, "加载离线回放失败，请稍后重试。"));
+        return;
+      }
+      const trace: AgentTrace = await res.json();
+      const userTurn: ChatTurn = {
+        id: `replay-u-${caseId}-${Date.now()}`,
+        role: "user",
+        content: trace.question,
+        steps: [],
+      };
+      const assistantTurn: ChatTurn = {
+        id: `replay-a-${caseId}-${Date.now()}`,
+        role: "assistant",
+        content: trace.message,
+        status: trace.status,
+        isReplay: true,
+        steps: trace.steps ?? [],
+        trace,
+      };
+      setActiveSessionId(null);
+      setTurns([userTurn, assistantTurn]);
+    } catch {
+      showToast("加载离线回放失败，请检查网络连接。");
     }
-    if (!res.ok) return;
-    const trace: AgentTrace = await res.json();
-    const userTurn: ChatTurn = {
-      id: `replay-u-${caseId}-${Date.now()}`,
-      role: "user",
-      content: trace.question,
-      steps: [],
-    };
-    const assistantTurn: ChatTurn = {
-      id: `replay-a-${caseId}-${Date.now()}`,
-      role: "assistant",
-      content: trace.message,
-      status: trace.status,
-      isReplay: true,
-      steps: trace.steps ?? [],
-      trace,
-    };
-    setActiveSessionId(null);
-    setTurns([userTurn, assistantTurn]);
   };
 
   const handleSend = async (text: string) => {
     if (isStreaming) return;
+    if (text.trim().length > 2000) {
+      showToast("输入问题过长（最多 2000 字符），请精简后重试。");
+      return;
+    }
 
     const existingSession = sessions.find((s) => s.id === activeSessionId);
     const isNewSession = !existingSession;
@@ -678,6 +751,39 @@ export default function App() {
           onClose={() => setReplayOpen(false)}
           onSelectCase={handleSelectReplay}
         />
+
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.id}
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.18 }}
+              className="fixed top-4 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-[10px] px-3.5 py-2 text-[13px]"
+              style={{
+                background: "var(--surface-elevated)",
+                color: "var(--text)",
+                border: "1px solid var(--border)",
+                boxShadow: "0 4px 16px var(--shadow-lg)",
+              }}
+            >
+              <AlertCircle size={15} className="shrink-0" style={{ color: "var(--warn)" }} />
+              <span className="truncate">{toast.message}</span>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => setToast(null)}
+                className="ml-1 rounded p-0.5 transition-colors hover:opacity-80"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X size={14} />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

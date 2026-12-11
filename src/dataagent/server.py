@@ -314,7 +314,7 @@ def create_app(
             write_buckets,
             _client_ip(request),
             limit,
-            detail="操作过于频繁，请稍后再试。",
+            detail=f"操作过于频繁（每分钟最多 {limit} 次），请稍后再试。",
         )
 
     def _resolve_sessions_dir(request: Request) -> Path:
@@ -521,7 +521,7 @@ def create_app(
         if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
         if len(body.turns) > 80:
-            raise HTTPException(status_code=400, detail="单次会话轮次超出上限。")
+            raise HTTPException(status_code=400, detail="当前会话已达上限（最多 80 轮），建议新建会话继续。")
         target_dir = _resolve_sessions_dir(request)
         with sessions_lock:
             if target_dir != sessions_dir and not target_dir.exists() and sessions_dir.is_dir():
@@ -545,7 +545,7 @@ def create_app(
             target_dir.mkdir(parents=True, exist_ok=True)
             session_path = target_dir / f"{session_id}.json"
             if not session_path.is_file() and sum(1 for _ in target_dir.glob("*.json")) >= 50:
-                raise HTTPException(status_code=429, detail="单个访客会话数量已达上限。")
+                raise HTTPException(status_code=429, detail="历史会话已达上限（最多 50 个），请先删除部分旧会话再保存。")
         now = datetime.now(timezone.utc).isoformat()
         created_at = now
         existing_title = None
@@ -575,7 +575,7 @@ def create_app(
         }
         serialized = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
         if len(serialized.encode("utf-8")) > 256 * 1024:
-            raise HTTPException(status_code=413, detail="会话内容过大。")
+            raise HTTPException(status_code=413, detail="当前会话内容超出 256 KB 上限，建议新建会话继续。")
         session_path.write_text(serialized, encoding="utf-8")
         return record
 
