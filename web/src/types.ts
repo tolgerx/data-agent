@@ -126,6 +126,7 @@ export interface SessionSummary {
   updated_at: string;
   model?: string | null;
   turn_count: number;
+  revision: number;
   is_replay?: boolean;
   title_source?: "auto" | "ai" | "user";
 }

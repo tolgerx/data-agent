@@ -1,22 +1,29 @@
 """FastAPI SSE server for the lightweight interactive DataAgent web demo."""
 
 import asyncio
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 import hmac
 import json
 import os
 import re
+import secrets
 import shutil
+import sqlite3
 import threading
 from pathlib import Path
-from tempfile import mkdtemp
-from time import monotonic
+from tempfile import NamedTemporaryFile, mkdtemp
+from time import monotonic, time
+from types import SimpleNamespace
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from openai import OpenAI
+from httpx import AsyncClient, Client, Timeout
+from openai import AsyncOpenAI, OpenAI
 from pydantic import BaseModel, Field
 
 from .agent import DataAgentOrchestrator, openai_agent_decider
@@ -24,10 +31,88 @@ from .catalog import Catalog
 from .eval_inputs import read_jsonl
 from .model import ModelCall, openai_generator
 from .semantic_index import SemanticIndex
-from .sqlite_query import SQLiteQuery
+from .sqlite_query import QueryError, SQLiteQuery
 
 
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_VISITOR_ID_RE = re.compile(r"^[a-f0-9]{64}$")
+_VISITOR_TTL = 30 * 24 * 60 * 60
+_NO_STORE = "no-store"
+_LIMIT_MESSAGE = "今日在线体验额度已达上限，请稍后再试或使用离线回放。"
+
+
+class _ChatStopped(Exception):
+    pass
+
+
+class _WebState:
+    """Persist visitor signing and API budgets across process restarts."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value BLOB NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS quotas (day TEXT, name TEXT, count INTEGER NOT NULL, "
+                "PRIMARY KEY (day, name))"
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO secrets VALUES ('visitor', ?)", (secrets.token_bytes(32),)
+            )
+            self.visitor_key = db.execute("SELECT value FROM secrets WHERE name = 'visitor'").fetchone()[0]
+
+    def connect(self):
+        return sqlite3.connect(self.path, timeout=3)
+
+    def reserve(self, name: str, limit: int) -> bool:
+        if limit <= 0:
+            return True
+        day = datetime.now(timezone.utc).date().isoformat()
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM quotas WHERE day < ?", (day,))
+            return bool(db.execute(
+                "INSERT INTO quotas VALUES (?, ?, 1) ON CONFLICT (day, name) "
+                "DO UPDATE SET count = count + 1 WHERE count < ?", (day, name, limit),
+            ).rowcount)
+
+    def issue_visitor(self) -> tuple[str, str]:
+        visitor = secrets.token_hex(32)
+        payload = f"{visitor}.{int(time()) + _VISITOR_TTL}"
+        return visitor, f"{payload}.{hmac.new(self.visitor_key, payload.encode(), sha256).hexdigest()}"
+
+    def read_visitor(self, token: str) -> str | None:
+        visitor, separator, signed = token.partition(".")
+        expiry, _, signature = signed.partition(".")
+        if not separator or not _VISITOR_ID_RE.fullmatch(visitor) or not expiry.isascii():
+            return None
+        if not expiry.isdecimal() or len(expiry) > 12 or int(expiry) <= time():
+            return None
+        if not _VISITOR_ID_RE.fullmatch(signature):
+            return None
+        expected = hmac.new(self.visitor_key, f"{visitor}.{expiry}".encode(), sha256).hexdigest()
+        return visitor if hmac.compare_digest(signature, expected) else None
+
+
+def _write_session(path: Path, serialized: str) -> None:
+    temp_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False,
+        ) as temporary:
+            temp_path = Path(temporary.name)
+            temporary.write(serialized)
+        temp_path.replace(path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def _serialize_session(data: dict) -> str:
+    serialized = json.dumps(data, ensure_ascii=False, allow_nan=False) + "\n"
+    if len(serialized.encode("utf-8")) > 256 * 1024:
+        raise HTTPException(status_code=413, detail="当前会话内容超出 256 KB 上限，建议新建会话继续。")
+    return serialized
 _MODEL_SPECS = (
     {
         "id": "deepseek-flash",
@@ -75,6 +160,7 @@ class ChatStreamRequest(BaseModel):
     message: str
     model: str | None = None
     history: list[dict[str, Any]] = Field(default_factory=list)
+    run_id: str | None = None
 
 
 class SessionUpsertRequest(BaseModel):
@@ -82,6 +168,7 @@ class SessionUpsertRequest(BaseModel):
     model: str | None = None
     turns: list[dict[str, Any]] = Field(default_factory=list)
     is_replay: bool = False
+    revision: int = Field(default=0, ge=0)
 
 
 class SessionRenameRequest(BaseModel):
@@ -123,6 +210,7 @@ def _generate_title_via_llm(
     answer: str,
     *,
     timeout: float = 15.0,
+    before_request=None,
 ) -> str:
     snippet = f"用户问题：{question.strip()}"
     if answer.strip():
@@ -146,8 +234,12 @@ def _generate_title_via_llm(
     if spec.get("reasoning_effort"):
         kwargs["reasoning_effort"] = spec["reasoning_effort"]
 
-    with OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=timeout) as client:
-        resp = client.chat.completions.create(**kwargs)
+    hooks = {"request": [before_request]} if before_request is not None else None
+    with Client(timeout=timeout, event_hooks=hooks) as http_client:
+        with OpenAI(
+            base_url=base_url, api_key=api_key, max_retries=0, timeout=timeout, http_client=http_client,
+        ) as client:
+            resp = client.chat.completions.create(**kwargs)
     content = resp.choices[0].message.content if resp.choices else ""
     return content or ""
 
@@ -162,6 +254,7 @@ def _session_summary(data: dict[str, Any]) -> dict[str, Any]:
         "turn_count": len(data.get("turns", [])),
         "is_replay": bool(data.get("is_replay", False)),
         "title_source": data.get("title_source", "auto"),
+        "revision": data.get("revision", 0),
     }
 
 
@@ -212,7 +305,15 @@ def create_app(
     rate_buckets: dict[str, list[float]] = {}
     read_buckets: dict[str, list[float]] = {}
     write_buckets: dict[str, list[float]] = {}
-    daily_state = {"day": "", "count": 0}
+    public_origin = os.getenv("DATAAGENT_PUBLIC_ORIGIN", "").rstrip("/")
+    state_root = Path(os.getenv("DATAAGENT_WEB_STATE_DIR", str(sessions_dir))) / "v2"
+    web_state = _WebState(state_root / "web-state.sqlite")
+    history_root = state_root / "sessions"
+    if os.getenv("DATAAGENT_WEB_STATE_DIR"):
+        runs_dir = state_root / "runs"
+    title_in_progress: set[Path] = set()
+    live_jobs: dict[str, tuple[str, threading.Event]] = {}
+    provider_status: dict[str, dict[str, str]] = {}
     chat_lock = threading.Lock()
     sessions_lock = threading.Lock()
     active_chats = 0
@@ -292,19 +393,12 @@ def create_app(
                 global_rpm,
                 detail="当前并发访问较多，请稍后再试。",
             )
-        daily_limit = _int_setting("DAILY_LLM_LIMIT", 0)
-        if daily_limit > 0:
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            with rate_lock:
-                if daily_state["day"] != today:
-                    daily_state["day"] = today
-                    daily_state["count"] = 0
-                if daily_state["count"] >= daily_limit:
-                    raise HTTPException(
-                        status_code=429,
-                        detail="今日在线体验额度已达上限，请明日再试或使用左侧离线回放案例。",
-                    )
-                daily_state["count"] += 1
+        if not web_state.reserve("requests", _int_setting("DAILY_LLM_LIMIT", 0)):
+            raise HTTPException(status_code=429, detail=_LIMIT_MESSAGE)
+
+    def _reserve_model_call() -> None:
+        if not web_state.reserve("provider_requests", _int_setting("DAILY_MODEL_CALL_LIMIT", 300)):
+            raise _ChatStopped(_LIMIT_MESSAGE)
 
     def _enforce_write_rate_limit(request: Request) -> None:
         limit = _int_setting("WRITE_RATE_LIMIT_RPM", 60)
@@ -317,13 +411,45 @@ def create_app(
             detail=f"操作过于频繁（每分钟最多 {limit} 次），请稍后再试。",
         )
 
-    def _resolve_sessions_dir(request: Request) -> Path:
-        cid = request.headers.get("X-Client-Id", "").strip()
-        if not cid:
-            return sessions_dir
-        if len(cid) > 64 or not _SAFE_ID_RE.fullmatch(cid):
-            raise HTTPException(status_code=400, detail="无效的访客标识。")
-        return sessions_dir / cid
+    def _visitor(request: Request, response: Response | None = None) -> str:
+        secure = public_origin.startswith("https://") or request.url.scheme == "https"
+        cookie = "__Host-dataagent-visitor" if secure else "dataagent-visitor"
+        visitor = web_state.read_visitor(request.cookies.get(cookie, ""))
+        if visitor is not None:
+            return visitor
+        if response is None or request.headers.get("sec-fetch-site") in ("same-site", "cross-site"):
+            raise HTTPException(status_code=403, detail="访客会话已过期，请刷新页面后重试。")
+        visitor, token = web_state.issue_visitor()
+        response.set_cookie(
+            cookie, token, max_age=_VISITOR_TTL, httponly=True, secure=secure, samesite="strict",
+        )
+        return visitor
+
+    def _session_path(session_id: str, request: Request) -> Path:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        return history_root / _visitor(request) / f"{session_id}.json"
+
+    def _load_session(path: Path) -> dict:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="未找到对应的会话记录。") from error
+
+    def _ensure_history_directory(path: Path) -> None:
+        if path.is_dir():
+            return
+        history_root.mkdir(mode=0o700, exist_ok=True)
+        directories = [item for item in history_root.iterdir() if item.is_dir()]
+        cutoff = time() - _VISITOR_TTL
+        for directory in directories:
+            last_write = max([directory.stat().st_mtime, *(p.stat().st_mtime for p in directory.glob("*.json"))])
+            if last_write < cutoff:
+                shutil.rmtree(directory)
+        limit = _int_setting("MAX_VISITOR_DIRS", 200)
+        if limit and sum(item.is_dir() for item in history_root.iterdir()) >= limit:
+            raise HTTPException(status_code=429, detail="在线历史存储已满，请稍后重试。")
+        path.mkdir(mode=0o700)
 
     def list_models() -> list[dict[str, Any]]:
         env_values = _load_env_file(env_file)
@@ -337,6 +463,7 @@ def create_app(
                 "label": spec["label"],
                 "tier": spec["tier"],
                 "available": available,
+                "last_provider_result": provider_status.get(spec["id"]),
             })
         return items
 
@@ -364,7 +491,27 @@ def create_app(
                     break
             client_ip = real_ip or ((scope.get("client") or ("unknown", 0))[0] or "unknown")
             path = scope.get("path", "")
+            if path.startswith("/api/"):
+                original_send = send
+
+                async def send_no_store(message):
+                    if message["type"] == "http.response.start":
+                        headers = [(k, v) for k, v in message["headers"] if k.lower() != b"cache-control"]
+                        message = {**message, "headers": [*headers, (b"cache-control", b"no-store")]}
+                    await original_send(message)
+
+                send = send_no_store
             method = (scope.get("method") or "GET").upper()
+            if path.startswith("/api/") and method in ("POST", "PUT", "PATCH", "DELETE"):
+                request = Request(scope)
+                origin = request.headers.get("origin")
+                expected_origin = public_origin or f"{request.url.scheme}://{request.url.netloc}"
+                if (origin is not None and origin != expected_origin) or (
+                    origin is None and request.headers.get("sec-fetch-site") in ("same-site", "cross-site")
+                ):
+                    response = JSONResponse(status_code=403, content={"detail": "请求来源无效。"})
+                    await response(scope, receive, send)
+                    return
 
             if path == "/api/health" and not real_ip and client_ip in ("127.0.0.1", "::1", "localhost"):
                 await self.app(scope, receive, send)
@@ -390,12 +537,13 @@ def create_app(
             if max_per_ip_req > 0:
                 with chat_lock:
                     current = active_requests_by_ip.get(client_ip, 0)
-                    if current >= max_per_ip_req:
-                        resp = JSONResponse(status_code=429, content={"detail": "当前连接数过多，请稍后再试。"})
-                        await resp(scope, receive, send)
-                        return
-                    active_requests_by_ip[client_ip] = current + 1
-                    acquired = True
+                    if current < max_per_ip_req:
+                        active_requests_by_ip[client_ip] = current + 1
+                        acquired = True
+                if not acquired:
+                    resp = JSONResponse(status_code=429, content={"detail": "当前连接数过多，请稍后再试。"})
+                    await resp(scope, receive, send)
+                    return
 
             try:
                 await self.app(scope, receive, send)
@@ -411,7 +559,16 @@ def create_app(
     app.add_middleware(_IpTrafficGuardMiddleware)
 
     @app.get("/api/health")
-    def health() -> dict[str, Any]:
+    def health(response: Response) -> dict[str, Any]:
+        ready = True
+        try:
+            first_table = next(iter(catalog.tables)).replace('"', '""')
+            executor.execute(f'SELECT 1 FROM "{first_table}" LIMIT 1')
+            with closing(web_state.connect()) as database:
+                database.execute("SELECT count(*) FROM quotas").fetchone()
+        except (QueryError, sqlite3.Error, StopIteration):
+            ready = False
+            response.status_code = 503
         models = list_models()
         available_ids = [item["id"] for item in models if item["available"]]
         replay_count = 0
@@ -421,7 +578,7 @@ def create_app(
                 if _SAFE_ID_RE.fullmatch(cid) and (replay_dir / f"{cid}.trace.json").is_file():
                     replay_count += 1
         return {
-            "status": "ok",
+            "status": "ok" if ready else "unavailable",
             "catalog_version": catalog.version,
             "database": db_path.name,
             "models": models,
@@ -487,360 +644,424 @@ def create_app(
         return json.loads(trace_path.read_text(encoding="utf-8"))
 
     @app.get("/api/sessions")
-    def list_sessions(request: Request) -> dict[str, Any]:
+    def list_sessions(request: Request, response: Response) -> dict[str, Any]:
         _require_access(request)
-        target_dir = _resolve_sessions_dir(request)
-        if not target_dir.is_dir():
-            return {"sessions": []}
-        summaries: list[dict[str, Any]] = []
-        for path in target_dir.glob("*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if isinstance(data, dict):
-                summaries.append(_session_summary(data))
-        summaries.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
+        directory = history_root / _visitor(request, response)
+        cutoff = time() - _VISITOR_TTL
+        summaries = []
+        with sessions_lock:
+            for path in directory.glob("*.json"):
+                if path.stat().st_mtime >= cutoff:
+                    summaries.append(_session_summary(_load_session(path)))
+        summaries.sort(key=lambda item: item["updated_at"], reverse=True)
         return {"sessions": summaries}
 
     @app.get("/api/sessions/{session_id}")
     def get_session(session_id: str, request: Request) -> dict[str, Any]:
         _require_access(request)
-        if not _SAFE_ID_RE.fullmatch(session_id):
-            raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        target_dir = _resolve_sessions_dir(request)
-        session_path = target_dir / f"{session_id}.json"
-        if not session_path.is_file():
-            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
-        return json.loads(session_path.read_text(encoding="utf-8"))
+        path = _session_path(session_id, request)
+        with sessions_lock:
+            return _load_session(path)
 
     @app.put("/api/sessions/{session_id}")
     def upsert_session(session_id: str, body: SessionUpsertRequest, request: Request) -> dict[str, Any]:
         _require_access(request)
         _enforce_write_rate_limit(request)
-        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
-            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        path = _session_path(session_id, request)
         if len(body.turns) > 80:
             raise HTTPException(status_code=400, detail="当前会话已达上限（最多 80 轮），建议新建会话继续。")
-        target_dir = _resolve_sessions_dir(request)
+        if any(t.get("role") not in ("user", "assistant") or not isinstance(t.get("content"), str)
+               for t in body.turns):
+            raise HTTPException(status_code=400, detail="会话消息格式无效。")
         with sessions_lock:
-            if target_dir != sessions_dir and not target_dir.exists() and sessions_dir.is_dir():
-                max_visitors = _int_setting("MAX_VISITOR_DIRS", 200)
-                if max_visitors > 0:
-                    visitor_dirs = [d for d in sessions_dir.iterdir() if d.is_dir()]
-                    if len(visitor_dirs) >= max_visitors:
-                        def _last_active(path: Path) -> float:
-                            mtimes = [path.stat().st_mtime]
-                            for item in path.glob("*.json"):
-                                try:
-                                    mtimes.append(item.stat().st_mtime)
-                                except OSError:
-                                    pass
-                            return max(mtimes)
-
-                        visitor_dirs.sort(key=_last_active)
-                        evict_count = len(visitor_dirs) - max_visitors + 1
-                        for stale in visitor_dirs[:evict_count]:
-                            shutil.rmtree(stale, ignore_errors=True)
-            target_dir.mkdir(parents=True, exist_ok=True)
-            session_path = target_dir / f"{session_id}.json"
-            if not session_path.is_file() and sum(1 for _ in target_dir.glob("*.json")) >= 50:
-                raise HTTPException(status_code=429, detail="历史会话已达上限（最多 50 个），请先删除部分旧会话再保存。")
-        now = datetime.now(timezone.utc).isoformat()
-        created_at = now
-        existing_title = None
-        existing_source = None
-        if session_path.is_file():
+            existing = _load_session(path) if path.is_file() else None
+            if (existing or {}).get("revision", 0) != body.revision:
+                raise HTTPException(status_code=409, detail="这段历史已有更新，请重新打开后再继续。")
+            now = datetime.now(timezone.utc).isoformat()
+            record = {
+                **(existing or {}),
+                "id": session_id,
+                "updated_at": now,
+                "model": body.model,
+                "turns": body.turns,
+                "is_replay": body.is_replay,
+                "revision": body.revision + 1,
+            }
+            if existing is None:
+                record.update(
+                    title=body.title.strip()[:80] or "新对话", title_source="auto", created_at=now,
+                )
             try:
-                existing = json.loads(session_path.read_text(encoding="utf-8"))
-                if isinstance(existing, dict):
-                    if existing.get("created_at"):
-                        created_at = str(existing["created_at"])
-                    if existing.get("title_source") in ("ai", "user") and str(existing.get("title", "")).strip():
-                        existing_title = str(existing["title"]).strip()
-                        existing_source = str(existing["title_source"])
-            except (OSError, json.JSONDecodeError):
-                pass
-        title = existing_title or (body.title.strip()[:80] or "新对话")
-        title_source = existing_source or "auto"
-        record = {
-            "id": session_id,
-            "title": title,
-            "title_source": title_source,
-            "created_at": created_at,
-            "updated_at": now,
-            "model": body.model,
-            "turns": body.turns,
-            "is_replay": body.is_replay,
-        }
-        serialized = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
-        if len(serialized.encode("utf-8")) > 256 * 1024:
-            raise HTTPException(status_code=413, detail="当前会话内容超出 256 KB 上限，建议新建会话继续。")
-        session_path.write_text(serialized, encoding="utf-8")
-        return record
+                serialized = _serialize_session(record)
+            except ValueError as error:
+                raise HTTPException(status_code=400, detail="会话内容格式无效。") from error
+            _ensure_history_directory(path.parent)
+            if existing is None and sum(1 for _ in path.parent.glob("*.json")) >= 50:
+                raise HTTPException(status_code=429, detail="历史会话已达上限（最多 50 个）。")
+            _write_session(path, serialized)
+            return record
 
     @app.patch("/api/sessions/{session_id}")
     def rename_session(session_id: str, body: SessionRenameRequest, request: Request) -> dict[str, Any]:
         _require_access(request)
         _enforce_write_rate_limit(request)
-        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
-            raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        target_dir = _resolve_sessions_dir(request)
-        session_path = target_dir / f"{session_id}.json"
-        if not session_path.is_file():
-            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+        path = _session_path(session_id, request)
         title = body.title.strip()[:80]
         if not title:
             raise HTTPException(status_code=400, detail="会话标题不能为空。")
-        data = json.loads(session_path.read_text(encoding="utf-8"))
-        data["title"] = title
-        data["title_source"] = "user"
-        data["updated_at"] = datetime.now(timezone.utc).isoformat()
-        session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return _session_summary(data)
+        with sessions_lock:
+            data = _load_session(path)
+            data.update(title=title, title_source="user", updated_at=datetime.now(timezone.utc).isoformat())
+            _write_session(path, _serialize_session(data))
+            return _session_summary(data)
 
     @app.delete("/api/sessions/{session_id}")
     def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         _require_access(request)
         _enforce_write_rate_limit(request)
-        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
-            raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        target_dir = _resolve_sessions_dir(request)
-        session_path = target_dir / f"{session_id}.json"
-        if not session_path.is_file():
-            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
-        session_path.unlink()
+        path = _session_path(session_id, request)
+        with sessions_lock:
+            try:
+                path.unlink()
+            except FileNotFoundError as error:
+                raise HTTPException(status_code=404, detail="未找到对应的会话记录。") from error
+            if not any(path.parent.iterdir()):
+                path.parent.rmdir()
         return {"status": "deleted", "id": session_id}
 
     @app.post("/api/sessions/{session_id}/title")
     def generate_session_title(session_id: str, body: SessionTitleRequest, request: Request) -> dict[str, Any]:
         _require_access(request)
-        _enforce_rate_limit(request)
-        if not _SAFE_ID_RE.fullmatch(session_id):
-            raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        target_dir = _resolve_sessions_dir(request)
-        session_path = target_dir / f"{session_id}.json"
-        if not session_path.is_file():
-            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+        path = _session_path(session_id, request)
+        with sessions_lock:
+            snapshot = _load_session(path)
+            if snapshot["title_source"] != "auto" or path in title_in_progress:
+                return _session_summary(snapshot)
+            title_in_progress.add(path)
 
-        data = json.loads(session_path.read_text(encoding="utf-8"))
-        if data.get("title_source") == "user":
-            return _session_summary(data)
-        turns = data.get("turns", []) if isinstance(data.get("turns"), list) else []
-
-        paired_question = ""
-        paired_answer = ""
-        for idx, turn in enumerate(turns):
-            if (
-                isinstance(turn, dict)
-                and turn.get("role") == "assistant"
-                and turn.get("status") == "success"
-                and str(turn.get("content", "")).strip()
-            ):
-                paired_answer = str(turn.get("content", "")).strip()
-                if idx > 0 and isinstance(turns[idx - 1], dict) and turns[idx - 1].get("role") == "user":
-                    paired_question = str(turns[idx - 1].get("content", "")).strip()
-                break
-
-        first_question = next(
-            (str(t.get("content", "")).strip() for t in turns if isinstance(t, dict) and t.get("role") == "user" and str(t.get("content", "")).strip()),
-            "",
-        )
-        first_answer = next(
-            (str(t.get("content", "")).strip() for t in turns if isinstance(t, dict) and t.get("role") == "assistant" and str(t.get("content", "")).strip()),
-            "",
-        )
-        question = body.question.strip() or paired_question or first_question
-        answer = body.answer.strip() or paired_answer or first_answer
-        model_id = body.model or data.get("model") or _MODEL_SPECS[0]["id"]
-        spec = spec_by_id.get(model_id, _MODEL_SPECS[0])
-
-        raw_title = ""
-        if question:
-            if title_generator is not None:
+        try:
+            _enforce_rate_limit(request)
+            turns = snapshot["turns"]
+            question = next((t["content"] for t in turns if t["role"] == "user"), body.question)[:2000]
+            answer = next(
+                (t["content"] for t in turns if t["role"] == "assistant" and t.get("status") == "success"),
+                "",
+            )[:240]
+            spec = spec_by_id.get(snapshot.get("model")) or _MODEL_SPECS[0]
+            raw_title = ""
+            if question:
                 try:
-                    raw_title = str(title_generator(question, answer, spec) or "")
-                except Exception:  # noqa: BLE001
-                    raw_title = ""
-            else:
-                env_values = _load_env_file(env_file)
-                api_key = _resolve_setting(spec["api_key_env"], env_values)
-                base_url = _resolve_setting(spec["base_url_env"], env_values, spec["default_base_url"])
-                if api_key and base_url:
-                    try:
-                        raw_title = _generate_title_via_llm(spec, api_key, base_url, question, answer)
-                    except Exception:  # noqa: BLE001
-                        raw_title = ""
+                    if title_generator is not None:
+                        raw_title = str(title_generator(question, answer, spec) or "")
+                    else:
+                        env_values = _load_env_file(env_file)
+                        api_key = _resolve_setting(spec["api_key_env"], env_values)
+                        base_url = _resolve_setting(spec["base_url_env"], env_values, spec["default_base_url"])
+                        if api_key and base_url:
+                            raw_title = _generate_title_via_llm(
+                                spec, api_key, base_url, question, answer,
+                                before_request=lambda _request: _reserve_model_call(),
+                            )
+                except Exception:
+                    pass
+            with sessions_lock:
+                data = _load_session(path)
+                if data["created_at"] != snapshot["created_at"] or data["title_source"] != "auto":
+                    return _session_summary(data)
+                if raw_title.strip():
+                    data.update(title=_clean_generated_title(raw_title, question), title_source="ai")
+                    _write_session(path, _serialize_session(data))
+                return _session_summary(data)
+        finally:
+            with sessions_lock:
+                title_in_progress.remove(path)
 
-        data["title"] = _clean_generated_title(raw_title, question or str(data.get("title", "新建会话")))
-        if raw_title.strip():
-            data["title_source"] = "ai"
-        data["updated_at"] = datetime.now(timezone.utc).isoformat()
-        session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return _session_summary(data)
+    @app.post("/api/chat/{run_id}/cancel", status_code=204)
+    def cancel_chat(run_id: str, request: Request) -> Response:
+        _require_access(request)
+        _enforce_write_rate_limit(request)
+        visitor = _visitor(request)
+        with chat_lock:
+            job = live_jobs.get(run_id)
+            if job is None or job[0] != visitor:
+                raise HTTPException(status_code=404, detail="未找到正在运行的查询。")
+            job[1].set()
+        return Response(status_code=204)
 
     @app.post("/api/chat/stream")
     async def chat_stream(body: ChatStreamRequest, request: Request):
         nonlocal active_chats
         _require_access(request)
         message = body.message.strip()
-        if not message:
-            raise HTTPException(status_code=400, detail="输入问题不能为空。")
-        if len(message) > 2000:
-            raise HTTPException(status_code=400, detail="输入问题过长（最多 2000 字符）。")
-
+        if not 1 <= len(message) <= 2000:
+            raise HTTPException(status_code=400, detail="请输入 1–2000 个字符的业务问题。")
         model_id = body.model or _MODEL_SPECS[0]["id"]
         spec = spec_by_id.get(model_id)
         if spec is None:
-            raise HTTPException(status_code=400, detail=f"不支持的模型：{model_id}")
-
+            raise HTTPException(status_code=400, detail="不支持的模型。")
         env_values = _load_env_file(env_file)
         api_key = _resolve_setting(spec["api_key_env"], env_values)
         base_url = _resolve_setting(spec["base_url_env"], env_values, spec["default_base_url"])
         if orchestrator_factory is None and not (api_key and base_url):
-            raise HTTPException(status_code=400, detail=f"模型 {model_id} 尚未配置 API Key。")
+            raise HTTPException(status_code=503, detail="所选模型当前未配置。")
 
+        cookie_response = Response()
+        visitor = _visitor(request, cookie_response)
+        run_id = body.run_id or secrets.token_hex(16)
+        if not _SAFE_ID_RE.fullmatch(run_id):
+            raise HTTPException(status_code=400, detail="无效的查询标识。")
+        stopped = threading.Event()
         client_ip = _client_ip(request)
         per_ip_conc = _int_setting("MAX_CONCURRENT_CHATS_PER_IP", 1)
         max_conc = _int_setting("MAX_CONCURRENT_CHATS", 4)
         with chat_lock:
             ip_active = active_chats_by_ip.get(client_ip, 0)
-            if per_ip_conc > 0 and ip_active >= per_ip_conc:
-                raise HTTPException(
-                    status_code=429,
-                    detail="当前已有正在进行的查询，请等待完成后再发新问题。",
-                )
+            if run_id in live_jobs or (per_ip_conc > 0 and ip_active >= per_ip_conc):
+                raise HTTPException(status_code=429, detail="已有查询正在进行，请等待完成后继续。")
             if max_conc > 0 and active_chats >= max_conc:
                 raise HTTPException(status_code=503, detail="当前并发查询较多，请稍后再试。")
             active_chats += 1
             active_chats_by_ip[client_ip] = ip_active + 1
+            live_jobs[run_id] = (visitor, stopped)
 
-        def _release_chat_slot() -> None:
+        def release_slot() -> None:
             nonlocal active_chats
             with chat_lock:
-                active_chats = max(0, active_chats - 1)
-                rem = active_chats_by_ip.get(client_ip, 0) - 1
-                if rem > 0:
-                    active_chats_by_ip[client_ip] = rem
+                active_chats -= 1
+                live_jobs.pop(run_id, None)
+                remaining = active_chats_by_ip[client_ip] - 1
+                if remaining:
+                    active_chats_by_ip[client_ip] = remaining
                 else:
-                    active_chats_by_ip.pop(client_ip, None)
+                    active_chats_by_ip.pop(client_ip)
 
         try:
-            _enforce_rate_limit(request)
-        except Exception:
-            _release_chat_slot()
+            await asyncio.to_thread(_enforce_rate_limit, request)
+        except BaseException:
+            release_slot()
             raise
 
-        sanitized_history: list[dict[str, Any]] = []
+        history = []
         for item in body.history[-20:]:
-            if not isinstance(item, dict):
+            role, content = item.get("role"), item.get("content")
+            if role not in ("user", "assistant") or not isinstance(content, str):
                 continue
-            entry = dict(item)
-            if isinstance(entry.get("content"), str) and len(entry["content"]) > 4000:
-                entry["content"] = entry["content"][:4000]
-            sanitized_history.append(entry)
+            entry: dict[str, Any] = {"role": role, "content": content[:4000]}
+            context = item.get("query_context")
+            if role == "assistant" and isinstance(context, dict):
+                entry["query_context"] = {
+                    key: [value[:300] for value in context[key][:4] if isinstance(value, str)]
+                    for key in ("sub_questions", "metrics", "values")
+                    if isinstance(context.get(key), list)
+                }
+            history.append(entry)
+
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        deadline = monotonic() + max(1, _int_setting("CHAT_TIMEOUT_SECONDS", 120))
+        max_calls = max(1, _int_setting("MAX_MODEL_CALLS_PER_CHAT", 12))
+        max_tokens = max(1, _int_setting("MAX_MODEL_OUTPUT_TOKENS", 4096))
+        calls_used = 0
+        stop_reason = ""
+
+        def check_running() -> None:
+            if stop_reason:
+                raise _ChatStopped(stop_reason)
+            if monotonic() >= deadline:
+                raise _ChatStopped("查询已超时，请缩小问题范围后重试。")
+            if stopped.is_set():
+                raise _ChatStopped("已停止查询。")
+
+        def before_request(_request) -> None:
+            nonlocal calls_used, stop_reason
+            try:
+                check_running()
+                if calls_used >= max_calls:
+                    raise _ChatStopped("本次查询已达到模型调用上限，请拆分问题后重试。")
+                _reserve_model_call()
+                calls_used += 1
+            except _ChatStopped as error:
+                stop_reason = str(error)
+                raise
+
+        async def reserve_upstream(request) -> None:
+            await asyncio.to_thread(before_request, request)
+
+        def mark_provider_result(outcome: str) -> None:
+            with chat_lock:
+                provider_status[model_id] = {
+                    "status": outcome, "checked_at": datetime.now(timezone.utc).isoformat(),
+                }
+
+        def post(event: dict[str, Any] | None) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(queue.put_nowait, event)
+
+        def on_event(event: dict[str, Any]) -> None:
+            check_running()
+            if event["type"] == "step" and event.get("action") == "answer":
+                post({**event, "decision": {"action": "answer"}})
+            elif event["type"] != "done":
+                post(event)
+
+        def run_chat() -> dict:
+            today = datetime.now().astimezone().date().isoformat()
+            if orchestrator_factory is not None:
+                return orchestrator_factory(spec, catalog, semantic_index, executor).run(
+                    message, conversation_history=history, current_date=today, on_event=on_event,
+                )
+
+            decider_calls: list[ModelCall] = []
+            sql_calls: list[ModelCall] = []
+            http_client = AsyncClient(event_hooks={"request": [reserve_upstream]})
+            client = AsyncOpenAI(
+                base_url=base_url, api_key=api_key, max_retries=0, http_client=http_client,
+            )
+
+            def complete(**kwargs):
+                check_running()
+                prompt_bytes = len(json.dumps(kwargs["messages"], ensure_ascii=False).encode("utf-8"))
+                if prompt_bytes > 192 * 1024:
+                    raise _ChatStopped("对话上下文过长，请新建会话后重试。")
+                timeout = min(request_timeout, 30.0, max(0.1, deadline - monotonic()))
+                future = asyncio.run_coroutine_threadsafe(
+                    client.chat.completions.create(
+                        **kwargs, max_tokens=max_tokens,
+                        timeout=Timeout(timeout, connect=min(timeout, 5.0)),
+                    ), loop,
+                )
+                try:
+                    while True:
+                        check_running()
+                        try:
+                            response = future.result(timeout=0.2)
+                            break
+                        except FutureTimeout:
+                            if future.done():
+                                response = future.result()
+                                break
+                except _ChatStopped:
+                    future.cancel()
+                    raise
+                except Exception:
+                    check_running()
+                    mark_provider_result("error")
+                    raise
+                mark_provider_result("ok")
+                check_running()
+                return response
+
+            bounded_client = SimpleNamespace(
+                chat=SimpleNamespace(completions=SimpleNamespace(create=complete)),
+            )
+            model_options = dict(
+                temperature=spec["temperature"],
+                disable_thinking=spec["disable_thinking"],
+                reasoning_effort=spec["reasoning_effort"],
+                rate_limit_retries=0,
+            )
+            try:
+                orchestrator = DataAgentOrchestrator(
+                    db_path=db_path,
+                    catalog=catalog,
+                    executor=executor,
+                    main_decider=openai_agent_decider(
+                        bounded_client, model_id, **model_options, record_call=decider_calls.append,
+                    ),
+                    sql_generator=openai_generator(
+                        bounded_client, model_id, **model_options, record_call=sql_calls.append,
+                    ),
+                    semantic_index=semantic_index,
+                    max_steps=6,
+                    repairs=2,
+                    decider_calls=decider_calls,
+                    sql_calls=sql_calls,
+                )
+                return orchestrator.run(
+                    message, conversation_history=history, current_date=today, on_event=on_event,
+                )
+            finally:
+                if not loop.is_closed():
+                    close = asyncio.run_coroutine_threadsafe(client.close(), loop)
+                    try:
+                        close.result(timeout=3)
+                    except FutureTimeout:
+                        close.cancel()
+
+        def worker() -> None:
+            try:
+                check_running()
+                trace = run_chat()
+                check_running()
+                if trace.get("status") == "success":
+                    latest_runs = {run["sub_question"]: run for run in trace["subagent_runs"]}
+                    verified = [
+                        run for run in latest_runs.values()
+                        if run.get("status") == "success" and isinstance(run.get("result"), dict)
+                        and not run["result"].get("truncated")
+                    ]
+                    if not verified or len(verified) != len(latest_runs) or not trace["message"].strip():
+                        trace = {
+                            **trace, "status": "failed", "follow_ups": [],
+                            "message": "本次未能取得完整查询结果，请缩小问题范围或稍后重试。",
+                        }
+                        trace["steps"] = [
+                            step for step in trace["steps"]
+                            if not isinstance(step.get("decision"), dict) or step["decision"].get("action") != "answer"
+                        ]
+                post({"type": "done", "trace": trace})
+                retention = _int_setting("WEB_TRACE_RETENTION_HOURS", 0)
+                if retention:
+                    with sessions_lock:
+                        runs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        cutoff = time() - retention * 3600
+                        previous = sorted(
+                            (item for item in runs_dir.glob("web-*") if item.is_dir()),
+                            key=lambda item: item.stat().st_mtime, reverse=True,
+                        )
+                        for index, directory in enumerate(previous):
+                            if index >= 99 or directory.stat().st_mtime < cutoff:
+                                shutil.rmtree(directory, ignore_errors=True)
+                        trace_dir = Path(mkdtemp(prefix="web-", dir=runs_dir))
+                        _write_session(trace_dir / "trace.json", json.dumps(trace, ensure_ascii=False))
+            except _ChatStopped as error:
+                post({"type": "error", "message": str(error)})
+            except Exception:
+                post({"type": "error", "message": "当前查询暂时未能完成，请稍后重试或调整提问方式。"})
+            finally:
+                release_slot()
+                post(None)
+
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except Exception:
+            release_slot()
+            raise
 
         async def event_stream():
-            nonlocal active_chats
-            loop = asyncio.get_running_loop()
-            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-
-            def push(ev: dict[str, Any]) -> None:
-                loop.call_soon_threadsafe(queue.put_nowait, ev)
-
-            def worker() -> None:
-                try:
-                    local_today = datetime.now().astimezone().strftime("%Y-%m-%d")
-                    if orchestrator_factory is not None:
-                        orchestrator = orchestrator_factory(spec, catalog, semantic_index, executor)
-                        trace = orchestrator.run(
-                            message,
-                            conversation_history=sanitized_history,
-                            current_date=local_today,
-                            on_event=push,
-                        )
-                    else:
-                        decider_calls: list[ModelCall] = []
-                        sql_calls: list[ModelCall] = []
-                        with OpenAI(
-                            base_url=base_url,
-                            api_key=api_key,
-                            max_retries=0,
-                            timeout=request_timeout,
-                        ) as client:
-                            orchestrator = DataAgentOrchestrator(
-                                db_path=db_path,
-                                catalog=catalog,
-                                executor=executor,
-                                main_decider=openai_agent_decider(
-                                    client,
-                                    model_id,
-                                    temperature=spec["temperature"],
-                                    disable_thinking=spec["disable_thinking"],
-                                    reasoning_effort=spec["reasoning_effort"],
-                                    rate_limit_retries=spec["rate_limit_retries"],
-                                    rate_limit_wait=spec["rate_limit_wait"],
-                                    record_call=decider_calls.append,
-                                ),
-                                sql_generator=openai_generator(
-                                    client,
-                                    model_id,
-                                    temperature=spec["temperature"],
-                                    disable_thinking=spec["disable_thinking"],
-                                    reasoning_effort=spec["reasoning_effort"],
-                                    rate_limit_retries=spec["rate_limit_retries"],
-                                    rate_limit_wait=spec["rate_limit_wait"],
-                                    record_call=sql_calls.append,
-                                ),
-                                semantic_index=semantic_index,
-                                max_steps=6,
-                                repairs=2,
-                                decider_calls=decider_calls,
-                                sql_calls=sql_calls,
-                            )
-                            trace = orchestrator.run(
-                                message,
-                                conversation_history=sanitized_history,
-                                current_date=local_today,
-                                on_event=push,
-                            )
-                    try:
-                        runs_dir.mkdir(parents=True, exist_ok=True)
-                        web_runs = sorted(
-                            (d for d in runs_dir.iterdir() if d.is_dir() and d.name.startswith("web-")),
-                            key=lambda d: d.stat().st_mtime,
-                        )
-                        for stale in web_runs[:-99] if len(web_runs) >= 100 else ():
-                            shutil.rmtree(stale, ignore_errors=True)
-                        run_dir = Path(mkdtemp(prefix="web-", dir=runs_dir))
-                        (run_dir / "trace.json").write_text(
-                            json.dumps({"model": model_id, **trace}, ensure_ascii=False, indent=2) + "\n",
-                            encoding="utf-8",
-                        )
-                    except OSError:
-                        pass
-                except Exception:  # noqa: BLE001
-                    push({"type": "error", "message": "当前查询暂时未能完成，请稍后重试或调整提问方式。"})
-                finally:
-                    loop.call_soon_threadsafe(queue.put_nowait, None)
-
             try:
-                thread = threading.Thread(target=worker, daemon=True)
-                thread.start()
-
                 while True:
-                    item = await queue.get()
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        item = {"type": "error", "message": "查询已超时，请缩小问题范围后重试。"}
+                    else:
+                        try:
+                            item = await asyncio.wait_for(queue.get(), timeout=min(10, remaining))
+                        except asyncio.TimeoutError:
+                            yield ": keep-alive\n\n"
+                            continue
                     if item is None:
-                        break
+                        return
                     yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                    if item["type"] in ("done", "error"):
+                        return
             finally:
-                _release_chat_slot()
+                stopped.set()
 
-        return StreamingResponse(
-            event_stream(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+        headers = {"Cache-Control": _NO_STORE, "X-Accel-Buffering": "no"}
+        if "set-cookie" in cookie_response.headers:
+            headers["Set-Cookie"] = cookie_response.headers["set-cookie"]
+        return StreamingResponse(event_stream(), media_type="text/event-stream", headers=headers)
 
     index_file = static_dir / "index.html"
     if static_dir.is_dir() and index_file.is_file():
@@ -850,6 +1071,6 @@ def create_app(
 
         @app.get("/")
         def serve_index():
-            return FileResponse(index_file)
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     return app

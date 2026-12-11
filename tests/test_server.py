@@ -1,11 +1,12 @@
 import json
 import threading
-import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from httpx import AsyncClient, MockTransport, Response
 
 from src.dataagent.agent import DataAgentOrchestrator
 from src.dataagent.server import create_app
@@ -191,9 +192,13 @@ class ServerTests(unittest.TestCase):
 
     def test_session_ai_title_generation_and_guards(self):
         seen_calls = []
+        title_started = threading.Event()
+        title_can_finish = threading.Event()
 
         def fake_title_gen(question, answer, spec):
             seen_calls.append((question, answer, spec["id"]))
+            title_started.set()
+            self.assertTrue(title_can_finish.wait(3))
             return "「2018 上半年 SP 与 RJ 客单价对比」\n说明：多指标比较"
 
         app = create_app(
@@ -208,6 +213,7 @@ class ServerTests(unittest.TestCase):
             title_generator=fake_title_gen,
         )
         client = TestClient(app)
+        client.get("/api/sessions")
 
         put_resp = client.put(
             "/api/sessions/sess_title",
@@ -222,26 +228,31 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(put_resp.status_code, 200)
 
-        title_resp = client.post("/api/sessions/sess_title/title", json={})
-        self.assertEqual(title_resp.status_code, 200)
-        self.assertEqual(title_resp.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
-        self.assertEqual(title_resp.json()["title_source"], "ai")
-        self.assertEqual(seen_calls[0][2], "deepseek-flash")
-
-        # Subsequent PUT with truncated prompt must preserve the AI title
-        put_followup = client.put(
-            "/api/sessions/sess_title",
-            json={
-                "title": "请分别统计 2018 年上半年圣保罗州与里约热内卢州...",
-                "model": "deepseek-flash",
-                "turns": [
-                    {"id": "u-1", "role": "user", "content": "对比 SP 与 RJ 上半年客单价", "steps": []},
-                ],
-            },
+        title_responses = []
+        title_thread = threading.Thread(
+            target=lambda: title_responses.append(client.post("/api/sessions/sess_title/title", json={})),
         )
-        self.assertEqual(put_followup.status_code, 200)
-        self.assertEqual(put_followup.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
-        self.assertEqual(put_followup.json()["title_source"], "ai")
+        title_thread.start()
+        try:
+            self.assertTrue(title_started.wait(3))
+            latest = client.get("/api/sessions/sess_title").json()
+            added_turn = {"id": "u-2", "role": "user", "content": "再按月看", "steps": []}
+            payload = {
+                "title": "旧标题",
+                "revision": latest["revision"],
+                "turns": [*latest["turns"], added_turn],
+            }
+            put_followup = client.put("/api/sessions/sess_title", json=payload)
+            self.assertEqual(put_followup.status_code, 200)
+            self.assertEqual(client.put("/api/sessions/sess_title", json=payload).status_code, 409)
+        finally:
+            title_can_finish.set()
+            title_thread.join(5)
+        self.assertEqual(title_responses[0].status_code, 200)
+        self.assertEqual(title_responses[0].json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+        self.assertEqual(title_responses[0].json()["title_source"], "ai")
+        self.assertEqual(seen_calls[0][2], "deepseek-flash")
+        self.assertEqual(client.get("/api/sessions/sess_title").json()["turns"][-1], added_turn)
 
         # Manual rename locks title_source='user' and prevents AI overwrite
         renamed = client.patch("/api/sessions/sess_title", json={"title": "手动固定标题"})
@@ -303,25 +314,29 @@ class ServerTests(unittest.TestCase):
         auth_headers = {"X-Access-Code": "thesis-secret-2026"}
         self.assertEqual(client.get("/api/auth/verify", headers=auth_headers).status_code, 200)
 
-        # Client isolation via X-Client-Id
-        self.assertEqual(
-            client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "../escape"}).status_code,
-            400,
+        # Existing records are quarantined from new cookie-authenticated visitors.
+        (self.root / "sessions" / "legacy.json").write_text('{"id":"legacy"}', encoding="utf-8")
+        init = client.get("/api/sessions", headers=auth_headers)
+        self.assertEqual(init.json()["sessions"], [])
+        self.assertIn("HttpOnly", init.headers["set-cookie"])
+        self.assertIn("SameSite=strict", init.headers["set-cookie"])
+        self.assertEqual(init.headers["cache-control"], "no-store")
+        other = TestClient(app)
+        other.get("/api/sessions", headers=auth_headers)
+        for visitor, session in [(client, "sess_a"), (other, "sess_b")]:
+            self.assertEqual(visitor.put(
+                f"/api/sessions/{session}", headers=auth_headers,
+                json={"title": "访客对话", "turns": []},
+            ).status_code, 200)
+        self.assertEqual(other.get("/api/sessions/sess_a", headers=auth_headers).status_code, 404)
+        self.assertEqual(client.get("/api/sessions/sess_b", headers=auth_headers).status_code, 404)
+        self.assertEqual(other.delete("/api/sessions/sess_a", headers=auth_headers).status_code, 404)
+        blocked = client.patch(
+            "/api/sessions/sess_a", headers={**auth_headers, "Origin": "https://example.com"},
+            json={"title": "来自其他站点"},
         )
-        client.put(
-            "/api/sessions/sess_a",
-            headers={**auth_headers, "X-Client-Id": "visitor_a"},
-            json={"title": "A 访客对话", "turns": []},
-        )
-        client.put(
-            "/api/sessions/sess_b",
-            headers={**auth_headers, "X-Client-Id": "visitor_b"},
-            json={"title": "B 访客对话", "turns": []},
-        )
-        list_a = client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "visitor_a"}).json()["sessions"]
-        list_b = client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "visitor_b"}).json()["sessions"]
-        self.assertEqual([s["id"] for s in list_a], ["sess_a"])
-        self.assertEqual([s["id"] for s in list_b], ["sess_b"])
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(client.get("/api/sessions/sess_a", headers=auth_headers).json()["title"], "访客对话")
 
         # Per-IP rate limiting (RATE_LIMIT_RPM=1)
         with client.stream(
@@ -354,6 +369,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(too_long.status_code, 400)
 
         # 3. Oversized session payload / turns rejected
+        self.client.get("/api/sessions")
         too_many_turns = self.client.put(
             "/api/sessions/sess_turns",
             json={"title": "t", "turns": [{"id": str(i)} for i in range(81)]},
@@ -362,11 +378,11 @@ class ServerTests(unittest.TestCase):
 
         huge_session = self.client.put(
             "/api/sessions/sess_huge",
-            json={"title": "h", "turns": [{"id": "1", "content": "a" * (260 * 1024)}]},
+            json={"title": "h", "turns": [{"id": "1", "role": "user", "content": "a" * (260 * 1024)}]},
         )
         self.assertEqual(huge_session.status_code, 413)
 
-        # 4. Daily global cap, per-IP chat lock vs global concurrency slot, strict X-Real-IP, read RPM & visitor LRU
+        # 4. Daily global cap, per-IP chat lock vs global concurrency slot, strict X-Real-IP, read RPM & visitor storage cap
         env_path = self.root / "hardened.env"
         env_path.write_text(
             "LLM_BASE_URL=https://api.deepseek.com\n"
@@ -387,7 +403,7 @@ class ServerTests(unittest.TestCase):
             def decider(_payload):
                 started.set()
                 release.wait(timeout=5)
-                return {"action": "chat", "message": "ok", "follow_ups": []}
+                return {"action": "answer", "message": "没有查询依据的数字"}
 
             return DataAgentOrchestrator(
                 db_path=self.db,
@@ -412,17 +428,19 @@ class ServerTests(unittest.TestCase):
         )
         client = TestClient(app)
 
+        client.get("/api/sessions")
         holder_status = []
+        holder_body = []
 
         def hold_slot():
             with client.stream(
                 "POST",
                 "/api/chat/stream",
                 headers={"X-Real-IP": "1.1.1.1", "X-Forwarded-For": "2.2.2.2"},
-                json={"message": "第一个请求", "model": "deepseek-flash"},
+                json={"message": "第一个请求", "model": "deepseek-flash", "run_id": "held-job"},
             ) as resp:
                 holder_status.append(resp.status_code)
-                resp.read()
+                holder_body.append(resp.read().decode("utf-8"))
 
         t = threading.Thread(target=hold_slot)
         t.start()
@@ -444,9 +462,14 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(busy.status_code, 503)
 
+        self.assertEqual(client.post("/api/chat/held-job/cancel").status_code, 204)
+        self.assertEqual(client.post(
+            "/api/chat/stream", json={"message": "等待已取消的线程回收"},
+        ).status_code, 503)
         release.set()
         t.join(timeout=5)
         self.assertEqual(holder_status, [200])
+        self.assertIn("已停止查询", holder_body[0])
 
         # Second admitted call succeeds (daily quota 2/2 now used)
         ok2 = client.post(
@@ -455,6 +478,9 @@ class ServerTests(unittest.TestCase):
             json={"message": "第二个请求", "model": "deepseek-flash"},
         )
         self.assertEqual(ok2.status_code, 200)
+        events = [json.loads(line[6:]) for line in ok2.iter_lines() if line.startswith("data: ")]
+        self.assertEqual(events[-1]["trace"]["status"], "failed")
+        self.assertEqual(events[-1]["trace"]["subagent_runs"], [])
 
         # Third admitted call hits DAILY_LLM_LIMIT=2 -> 429
         daily_capped = client.post(
@@ -512,15 +538,51 @@ class ServerTests(unittest.TestCase):
             429,
         )
 
-        # Visitor directory LRU eviction (MAX_VISITOR_DIRS=2)
-        for cid in ("vis_1", "vis_2", "vis_3"):
-            time.sleep(0.02)
-            resp = client.put(
+        # Capacity protects the established visitors from eviction by new ones.
+        visitors = [TestClient(app) for _ in range(3)]
+        for visitor, expected in zip(visitors, (200, 200, 429), strict=True):
+            self.assertEqual(visitor.get(
+                "/api/sessions", headers={"X-Real-IP": "10.0.0.2"},
+            ).status_code, 200)
+            response = visitor.put(
                 "/api/sessions/s1",
-                headers={"X-Real-IP": "10.0.0.2", "X-Client-Id": cid},
-                json={"title": cid, "turns": []},
+                headers={"X-Real-IP": "10.0.0.2"},
+                json={"title": "对话", "turns": []},
             )
-            self.assertEqual(resp.status_code, 200)
-        self.assertFalse((sessions_dir / "vis_1").exists())
-        self.assertTrue((sessions_dir / "vis_2").exists())
-        self.assertTrue((sessions_dir / "vis_3").exists())
+            self.assertEqual(response.status_code, expected)
+        self.assertEqual(visitors[0].get("/api/sessions/s1").status_code, 200)
+
+
+        # Exercise the production SDK path and check that provider quota survives app recreation.
+        model_env = self.root / "provider.env"
+        model_env.write_text(
+            "LLM_API_KEY=test-only\nDAILY_MODEL_CALL_LIMIT=1\n", encoding="utf-8",
+        )
+        requests = []
+
+        async def model_reply(request):
+            requests.append(json.loads(request.content))
+            return Response(200, json={
+                "id": "test-completion", "model": "deepseek-flash", "object": "chat.completion",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                    "role": "assistant", "content": json.dumps({"action": "chat", "message": "你好"}),
+                }}],
+            })
+
+        def make_provider_app():
+            return create_app(
+                self.db, OLIST_CATALOG, env_file=model_env, cases_path=self.cases_file,
+                replay_dir=self.replay_dir, static_dir=self.root / "missing_static",
+                sessions_dir=self.root / "provider-state",
+            )
+
+        with patch("src.dataagent.server.AsyncClient", side_effect=lambda **kwargs: AsyncClient(
+            transport=MockTransport(model_reply), **kwargs,
+        )):
+            first = TestClient(make_provider_app()).post("/api/chat/stream", json={"message": "你好"})
+            events = [json.loads(line[6:]) for line in first.iter_lines() if line.startswith("data: ")]
+            self.assertEqual(events[-1]["trace"]["status"], "chat")
+            self.assertEqual(requests[0]["max_tokens"], 4096)
+            capped = TestClient(make_provider_app()).post("/api/chat/stream", json={"message": "再问一次"})
+            self.assertIn("今日在线体验额度已达上限", capped.text)
+            self.assertEqual(len(requests), 1)

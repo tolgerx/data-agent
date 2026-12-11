@@ -1,6 +1,11 @@
 services:
   dataagent:
-    build: .
+    image: ${DATAAGENT_IMAGE:-dataagent:local}
+    build:
+      context: .
+      args:
+        DATAAGENT_UID: ${DATAAGENT_UID:-1000}
+        DATAAGENT_GID: ${DATAAGENT_GID:-1000}
     container_name: dataagent
     restart: unless-stopped
     init: true
@@ -9,13 +14,20 @@ services:
     pids_limit: 128
     security_opt:
       - "no-new-privileges:true"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,nodev,size=64m
     expose:
       - "8765"
     environment:
       - TZ=${TZ:-Asia/Shanghai}
+      - DATAAGENT_PUBLIC_ORIGIN=https://${DOMAIN:-data-agent.olgerx.dev}
+      - DATAAGENT_WEB_STATE_DIR=/app/state
     volumes:
       - ./data:/app/data:ro
-      - ./workspace:/app/workspace
+      - ./workspace:/app/workspace:ro
+      - dataagent_state:/app/state
       - ./.env:/app/.env:ro
     logging:
       driver: json-file
@@ -63,5 +75,6 @@ services:
         max-file: "3"
 
 volumes:
+  dataagent_state:
   caddy_data:
   caddy_config:

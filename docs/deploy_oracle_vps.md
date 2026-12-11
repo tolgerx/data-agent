@@ -69,3 +69,11 @@ ssh osaka-arm "cd ~/dataagent && docker compose up -d --build && docker compose 
 ```powershell
 ssh osaka-arm "cd ~/dataagent && bash deploy/update.sh"
 ```
+
+
+### 线上会话、查询额度与恢复
+
+- 后端以部署用户的 UID/GID 运行，业务库、旧工作区和口令配置只读挂载。新会话和额度写入 `dataagent_state` 卷。公开 API 只访问新卷。
+- 访客 Cookie 有效期为 30 天。会话和聊天响应禁用 HTTP 缓存。在线执行轨迹默认不写文件，短期调试可设置 `WEB_TRACE_RETENTION_HOURS`。
+- `DAILY_LLM_LIMIT` 限制每日接收的查询和自动命名，`DAILY_MODEL_CALL_LIMIT` 限制发往上游的实际请求数，默认 300 次。统计按 UTC 日并保存在卷内。每次聊天默认最多 12 次上游请求、120 秒、每次最多 4096 输出 token。对应配置项为 `MAX_MODEL_CALLS_PER_CHAT`、`CHAT_TIMEOUT_SECONDS`、`MAX_MODEL_OUTPUT_TOKENS`。上游账户可按实际预算另设消费上限或告警。
+- 更新脚本先构建镜像和验证 Caddy 配置，再切换服务并等待应用健康检查。切换失败时尝试恢复上一份镜像和 Caddy 配置。应用健康检查验证本地依赖，发布后还应检查一次实时问数。

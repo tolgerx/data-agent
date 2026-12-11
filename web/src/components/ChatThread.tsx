@@ -73,6 +73,7 @@ interface ChatThreadProps {
   turns: ChatTurn[];
   isStreaming: boolean;
   onSend: (text: string) => void;
+  onStop: () => void;
   models: ModelInfo[];
   selectedModel: string;
   onSelectModel: (id: string) => void;
@@ -82,6 +83,7 @@ export function ChatThread({
   turns,
   isStreaming,
   onSend,
+  onStop,
   models,
   selectedModel,
   onSelectModel,
@@ -129,6 +131,7 @@ export function ChatThread({
 
           <Composer
             onSend={onSend}
+            onStop={onStop}
             isStreaming={isStreaming}
             models={models}
             selectedModel={selectedModel}
@@ -408,6 +411,7 @@ export function ChatThread({
         <div className="pointer-events-auto mx-auto max-w-3xl">
           <Composer
             onSend={onSend}
+            onStop={onStop}
             isStreaming={isStreaming}
             models={models}
             selectedModel={selectedModel}

@@ -10,6 +10,8 @@ export function MarkdownContent({ content }: { content: string }) {
     <div className="prose-chat">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        skipHtml
+        disallowedElements={["img"]}
         components={{
           table({ children }) {
             return (

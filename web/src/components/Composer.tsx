@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, Loader2 } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Square } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ModelInfo } from "../types";
 
 interface ComposerProps {
   onSend: (text: string) => void;
+  onStop: () => void;
   isStreaming: boolean;
   models: ModelInfo[];
   selectedModel: string;
@@ -15,6 +16,7 @@ interface ComposerProps {
 
 export function Composer({
   onSend,
+  onStop,
   isStreaming,
   models,
   selectedModel,
@@ -179,9 +181,10 @@ export function Composer({
             </div>
 
             <motion.button
-              type="submit"
+              type={isStreaming ? "button" : "submit"}
+              onClick={isStreaming ? onStop : undefined}
               disabled={!canSend && !isStreaming}
-              aria-label="发送"
+              aria-label={isStreaming ? "停止查询" : "发送"}
               whileHover={canSend ? { scale: 1.05 } : undefined}
               whileTap={canSend ? { scale: 0.94 } : undefined}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors"
@@ -195,7 +198,7 @@ export function Composer({
               }}
             >
               {isStreaming ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Square className="h-3.5 w-3.5 fill-current" />
               ) : (
                 <ArrowUp className="h-4 w-4" />
               )}

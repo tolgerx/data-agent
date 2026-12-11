@@ -31,28 +31,6 @@ function getEffectiveScheme(): "light" | "dark" {
   return "light";
 }
 
-function getOrCreateClientId(): string {
-  try {
-    const existing = localStorage.getItem("dataagent-client-id");
-    if (existing && /^[A-Za-z0-9_-]{4,64}$/.test(existing)) {
-      return existing;
-    }
-    const generated = `da_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    localStorage.setItem("dataagent-client-id", generated);
-    return generated;
-  } catch {
-    return `da_${Date.now().toString(36)}`;
-  }
-}
-
-function getStoredAccessCode(): string {
-  try {
-    return localStorage.getItem("dataagent-access-code") ?? "";
-  } catch {
-    return "";
-  }
-}
-
 function makeTitleFromQuestion(text: string): string {
   const clean = text.trim().replace(/\s+/g, " ");
   return clean.length > 32 ? `${clean.slice(0, 32)}…` : clean || "新对话";
@@ -80,10 +58,12 @@ export default function App() {
   const [replayCases, setReplayCases] = useState<ReplayCaseMeta[]>([]);
   const [replayOpen, setReplayOpen] = useState(false);
 
-  const [clientId] = useState<string>(() => getOrCreateClientId());
-  const [accessCode, setAccessCode] = useState<string>(() => getStoredAccessCode());
+  const accessCode = useRef("");
+  const activeRevision = useRef(0);
+  const activeRun = useRef<{ id: string; controller: AbortController } | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+  const [startupError, setStartupError] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [authInput, setAuthInput] = useState("");
   const [authError, setAuthError] = useState("");
@@ -153,24 +133,39 @@ export default function App() {
 
   const apiHeaders = useCallback(
     (extra?: Record<string, string>, codeOverride?: string) => {
-      const headers: Record<string, string> = {
-        "X-Client-Id": clientId,
-        ...extra,
-      };
-      const code = codeOverride ?? accessCode;
+      const headers: Record<string, string> = { ...extra };
+      const code = codeOverride ?? accessCode.current;
       if (code) {
         headers["X-Access-Code"] = code;
       }
       return headers;
     },
-    [accessCode, clientId]
+    []
   );
 
+  const stopActiveRun = useCallback((reason: "stopped" | "timeout") => {
+    const run = activeRun.current;
+    if (!run || run.controller.signal.aborted) return;
+    void fetch("/api/chat/" + encodeURIComponent(run.id) + "/cancel", {
+      method: "POST",
+      headers: apiHeaders(),
+      keepalive: true,
+    }).catch(() => {});
+    run.controller.abort(reason);
+  }, [apiHeaders]);
+
+  useEffect(() => {
+    const onPageHide = () => stopActiveRun("stopped");
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [stopActiveRun]);
+
   const lockOnUnauthorized = useCallback(() => {
-    try {
-      localStorage.removeItem("dataagent-access-code");
-    } catch {}
-    setAccessCode("");
+    accessCode.current = "";
+    activeRevision.current = 0;
+    setActiveSessionId(null);
+    setSessions([]);
+    setTurns([]);
     setUnlocked(false);
     setAuthRequired(true);
     setAuthError("访问口令已失效，请重新输入。");
@@ -223,43 +218,27 @@ export default function App() {
     let active = true;
     (async () => {
       try {
-        const res = await fetch("/api/health");
+        const res = await fetch("/api/health", { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error("Health check failed");
         const data: HealthResponse = await res.json();
         if (!active) return;
         setModels(data.models);
         setSelectedModel(data.default_model);
 
+        try {
+          localStorage.removeItem("dataagent-access-code");
+          localStorage.removeItem("dataagent-client-id");
+        } catch {}
+        setAuthRequired(Boolean(data.auth_required));
         if (!data.auth_required) {
-          setAuthRequired(false);
-          setUnlocked(true);
-          setAuthChecked(true);
           await loadWorkspaceData();
-          return;
-        }
-
-        setAuthRequired(true);
-        const stored = getStoredAccessCode();
-        if (stored) {
-          const verifyRes = await fetch("/api/auth/verify", {
-            headers: { "X-Client-Id": clientId, "X-Access-Code": stored },
-          });
           if (!active) return;
-          if (verifyRes.ok) {
-            setAccessCode(stored);
-            setUnlocked(true);
-            setAuthChecked(true);
-            await loadWorkspaceData(stored);
-            return;
-          }
-          try {
-            localStorage.removeItem("dataagent-access-code");
-          } catch {}
-          setAccessCode("");
+          setUnlocked(true);
         }
-        setUnlocked(false);
         setAuthChecked(true);
       } catch {
         if (active) {
+          setStartupError(true);
           setAuthChecked(true);
         }
       }
@@ -267,7 +246,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [clientId, loadWorkspaceData]);
+  }, [loadWorkspaceData]);
 
   const handleVerifyAccess = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,19 +256,16 @@ export default function App() {
     setAuthError("");
     try {
       const res = await fetch("/api/auth/verify", {
-        headers: { "X-Client-Id": clientId, "X-Access-Code": trimmed },
+        headers: apiHeaders(undefined, trimmed),
       });
       if (!res.ok) {
         setAuthError("访问口令不正确。");
         return;
       }
-      try {
-        localStorage.setItem("dataagent-access-code", trimmed);
-      } catch {}
-      setAccessCode(trimmed);
+      accessCode.current = trimmed;
       setAuthInput("");
-      setUnlocked(true);
       await loadWorkspaceData(trimmed);
+      setUnlocked(true);
     } catch {
       setAuthError("网络连接异常，请重试。");
     } finally {
@@ -299,10 +275,8 @@ export default function App() {
 
   const handleLogout = () => {
     if (isStreaming) return;
-    try {
-      localStorage.removeItem("dataagent-access-code");
-    } catch {}
-    setAccessCode("");
+    accessCode.current = "";
+    activeRevision.current = 0;
     setUnlocked(false);
     setActiveSessionId(null);
     setTurns([]);
@@ -311,15 +285,17 @@ export default function App() {
   };
 
   const persistSession = useCallback(
-    async (sessionId: string, title: string, nextTurns: ChatTurn[], model: string) => {
+    async (sessionId: string, title: string, nextTurns: ChatTurn[], model: string, revision: number) => {
       try {
         const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
           method: "PUT",
           headers: apiHeaders({ "Content-Type": "application/json" }),
+          signal: AbortSignal.timeout(8000),
           body: JSON.stringify({
             title,
             model,
             turns: nextTurns,
+            revision,
             is_replay: false,
           }),
         });
@@ -328,19 +304,23 @@ export default function App() {
           return;
         }
         if (res.ok) {
+          const saved: SessionDetail = await res.json();
+          activeRevision.current = saved.revision;
           await refreshSessions();
-        } else {
-          showToast(await readErrorDetail(res, "会话保存失败，请稍后重试。"));
+          return true;
         }
+        showToast(await readErrorDetail(res, "会话保存失败，请稍后重试。"));
       } catch {
         showToast("会话保存失败，请检查网络连接。");
       }
+      return false;
     },
     [apiHeaders, lockOnUnauthorized, refreshSessions, showToast]
   );
 
   const handleNewChat = () => {
     if (isStreaming) return;
+    activeRevision.current = 0;
     setActiveSessionId(null);
     setTurns([]);
   };
@@ -360,6 +340,7 @@ export default function App() {
         return;
       }
       const detail: SessionDetail = await res.json();
+      activeRevision.current = detail.revision;
       setActiveSessionId(detail.id);
       setTurns(detail.turns ?? []);
       if (detail.model && models.some((m) => m.id === detail.model && m.available)) {
@@ -404,6 +385,7 @@ export default function App() {
       }
       if (res.ok) {
         if (activeSessionId === sessionId) {
+          activeRevision.current = 0;
           setActiveSessionId(null);
           setTurns([]);
         }
@@ -446,6 +428,7 @@ export default function App() {
         steps: trace.steps ?? [],
         trace,
       };
+      activeRevision.current = 0;
       setActiveSessionId(null);
       setTurns([userTurn, assistantTurn]);
     } catch {
@@ -454,7 +437,7 @@ export default function App() {
   };
 
   const handleSend = async (text: string) => {
-    if (isStreaming) return;
+    if (activeRun.current || isStreaming) return;
     if (text.trim().length > 2000) {
       showToast("输入问题过长（最多 2000 字符），请精简后重试。");
       return;
@@ -464,7 +447,8 @@ export default function App() {
     const isNewSession = !existingSession;
     const hadPriorSuccess = turns.some((t) => t.role === "assistant" && t.status === "success");
     const isUserLockedTitle = existingSession?.title_source === "user";
-    const targetSessionId = activeSessionId ?? `sess_${Date.now()}`;
+    const targetSessionId = activeSessionId ?? crypto.randomUUID();
+    const revision = activeRevision.current;
     const targetTitle = existingSession
       ? existingSession.title
       : makeTitleFromQuestion(turns.find((t) => t.role === "user")?.content ?? text);
@@ -513,6 +497,10 @@ export default function App() {
     };
 
     const baseTurns = [...turns, userTurn];
+    const run = { id: crypto.randomUUID(), controller: new AbortController() };
+    activeRun.current = run;
+    const timer = window.setTimeout(() => stopActiveRun("timeout"), 150_000);
+    let shouldPersist = true;
     setActiveSessionId(targetSessionId);
     setTurns([...baseTurns, latestAssistant]);
     setIsStreaming(true);
@@ -524,11 +512,14 @@ export default function App() {
         body: JSON.stringify({
           message: text,
           model: selectedModel,
-          history,
+          history: history.slice(-20),
+          run_id: run.id,
         }),
+        signal: run.controller.signal,
       });
 
       if (response.status === 401) {
+        shouldPersist = false;
         lockOnUnauthorized();
         return;
       }
@@ -599,6 +590,8 @@ export default function App() {
               status: trace.status,
               steps: trace.steps,
               trace,
+              liveRetrieval: null,
+              liveSubagents: [],
             };
             setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "error") {
@@ -611,36 +604,40 @@ export default function App() {
           }
         }
       }
+      if (latestAssistant.status === "streaming") {
+        latestAssistant = { ...latestAssistant, status: "failed", content: "查询连接提前结束，请重试。" };
+        setTurns([...baseTurns, latestAssistant]);
+      }
     } catch {
-      latestAssistant = {
-        ...latestAssistant,
-        status: "failed",
-        content: "网络或服务连接异常",
-      };
+      const reason = run.controller.signal.reason;
+      const content = reason === "stopped"
+        ? "已停止查询。"
+        : reason === "timeout"
+          ? "查询已超时，请稍后重试。"
+          : "网络或服务连接异常。";
+      latestAssistant = { ...latestAssistant, status: "failed", content };
       setTurns([...baseTurns, latestAssistant]);
     } finally {
-      setIsStreaming(false);
-      await persistSession(targetSessionId, targetTitle, [...baseTurns, latestAssistant], selectedModel);
-      const shouldGenerateTitle =
-        !isUserLockedTitle &&
-        text.trim() &&
-        (isNewSession ||
-          existingSession?.title_source === "auto" ||
-          (!hadPriorSuccess && latestAssistant.status === "success"));
-      if (shouldGenerateTitle) {
-        fetch(`/api/sessions/${encodeURIComponent(targetSessionId)}/title`, {
-          method: "POST",
-          headers: apiHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({
-            question: text,
-            answer: latestAssistant.content,
-            model: selectedModel,
-          }),
-        })
-          .then((res) => {
-            if (res.ok) return refreshSessions();
-          })
-          .catch(() => {});
+      window.clearTimeout(timer);
+      try {
+        if (shouldPersist) {
+          const saved = await persistSession(
+            targetSessionId, targetTitle, [...baseTurns, latestAssistant], selectedModel, revision,
+          );
+          const hasAnswer = latestAssistant.status === "success" || latestAssistant.status === "chat";
+          if (saved && hasAnswer && !isUserLockedTitle && (isNewSession || !hadPriorSuccess)) {
+            void fetch("/api/sessions/" + encodeURIComponent(targetSessionId) + "/title", {
+              method: "POST",
+              headers: apiHeaders({ "Content-Type": "application/json" }),
+              body: "{}",
+            }).then((response) => {
+              if (response.ok) return refreshSessions();
+            }).catch(() => {});
+          }
+        }
+      } finally {
+        activeRun.current = null;
+        setIsStreaming(false);
       }
     }
   };
@@ -655,6 +652,21 @@ export default function App() {
       <div className="flex h-screen items-center justify-center" style={{ background: "var(--bg)" }}>
         <BrandMark size={32} thinking />
       </div>
+    );
+  }
+
+  if (startupError) {
+    return (
+      <main className="flex h-screen flex-col items-center justify-center gap-4 bg-[var(--bg)]">
+        <p role="alert">服务暂时不可用。</p>
+        <button
+          type="button"
+          className="rounded-lg border border-[var(--border)] px-4 py-2 text-[var(--accent)]"
+          onClick={() => window.location.reload()}
+        >
+          重新连接
+        </button>
+      </main>
     );
   }
 
@@ -745,6 +757,7 @@ export default function App() {
             turns={turns}
             isStreaming={isStreaming}
             onSend={handleSend}
+          onStop={() => stopActiveRun("stopped")}
             models={models}
             selectedModel={selectedModel}
             onSelectModel={setSelectedModel}
