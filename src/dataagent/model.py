@@ -1,10 +1,11 @@
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
-from time import monotonic
+from time import monotonic, sleep
 from typing import Literal, Protocol, TypedDict
 
-from openai import APIError, OpenAI, omit
+from openai import APIError, OpenAI, RateLimitError, omit
 
 
 class Attempt(TypedDict):
@@ -60,6 +61,20 @@ SYSTEM_PROMPT = """你是订单数据库的中文查询助手。依据提供的�
 """
 
 
+def _rate_limit_delay(error: RateLimitError, retry_index: int, base_wait: float) -> float:
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", None)
+    raw = headers.get("retry-after") if headers is not None else None
+    if raw is not None:
+        try:
+            parsed = float(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if parsed is not None and math.isfinite(parsed) and parsed >= 0:
+            return parsed
+    return base_wait * (retry_index + 1)
+
+
 def openai_generator(
     client: OpenAI,
     model: str,
@@ -67,12 +82,18 @@ def openai_generator(
     temperature: float | None = None,
     disable_thinking: bool = False,
     reasoning_effort: str | None = None,
+    rate_limit_retries: int = 0,
+    rate_limit_wait: float = 20.0,
     record_call: Callable[[ModelCall], None] | None = None,
 ) -> OpenAIGenerator:
     if disable_thinking and reasoning_effort is not None:
         raise ValueError("disable_thinking 与 reasoning_effort 不能同时启用。")
     if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
         raise ValueError(f"reasoning_effort 须为 {', '.join(REASONING_EFFORTS)} 之一。")
+    if type(rate_limit_retries) is not int or rate_limit_retries < 0:
+        raise ValueError("rate_limit_retries 须为不小于 0 的整数。")
+    if not math.isfinite(rate_limit_wait) or rate_limit_wait < 0:
+        raise ValueError("rate_limit_wait 须为不小于 0 的有限数值。")
 
     def generate(
         question: str, context: PromptContext, previous: Attempt | None, *,
@@ -96,16 +117,25 @@ def openai_generator(
             "error": None,
         }
         try:
-            response = client.chat.completions.create(
-                model=model,
-                temperature=omit if temperature is None else temperature,
-                reasoning_effort=omit if reasoning_effort is None else reasoning_effort,
-                extra_body={"thinking": {"type": "disabled"}} if disable_thinking else None,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
-                ],
-            )
+            for retry in range(rate_limit_retries + 1):
+                try:
+                    response = client.chat.completions.create(
+                        model=model,
+                        temperature=omit if temperature is None else temperature,
+                        reasoning_effort=omit if reasoning_effort is None else reasoning_effort,
+                        extra_body={"thinking": {"type": "disabled"}} if disable_thinking else None,
+                        messages=[
+                            {"role": "system", "content": SYSTEM_PROMPT},
+                            {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
+                        ],
+                    )
+                    break
+                except RateLimitError as error:
+                    if retry >= rate_limit_retries:
+                        raise
+                    wait_seconds = _rate_limit_delay(error, retry, rate_limit_wait)
+                    if wait_seconds > 0:
+                        sleep(wait_seconds)
             call["response_model"] = response.model
             if usage := response.usage:
                 call["input_tokens"] = usage.prompt_tokens

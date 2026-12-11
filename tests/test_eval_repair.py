@@ -379,9 +379,12 @@ class RepairEvaluationTests(unittest.TestCase):
                 "--snapshot", str(self.repair_snapshot),
                 "--modes", SEM,
                 "--request-timeout", "90",
+                "--request-delay", "0",
+                "--max-retries", "2",
             )
 
         self.assertEqual(openai_cls.call_args.kwargs["timeout"], 90.0)
+        self.assertEqual(openai_cls.call_args.kwargs["max_retries"], 2)
         self.assertEqual(len(bodies), 1)
         self.assertEqual(bodies[0]["reasoning_effort"], "low")
         self.assertNotIn("thinking", bodies[0])

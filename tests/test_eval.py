@@ -263,13 +263,15 @@ class BaselineTests(unittest.TestCase):
             }),
             patch("src.dataagent.eval.OpenAI", return_value=client) as openai_cls,
             patch.object(sys, "argv", [
-                "eval", "generate", *common, "--reasoning-effort", "low", "--request-timeout", "90",
+                "eval", "generate", *common, "--reasoning-effort", "low",
+                "--request-timeout", "90", "--request-delay", "0", "--max-retries", "2",
             ]),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main(), 0)
 
         self.assertEqual(openai_cls.call_args.kwargs["timeout"], 90.0)
+        self.assertEqual(openai_cls.call_args.kwargs["max_retries"], 2)
         self.assertEqual(len(bodies), 1)
         self.assertEqual(bodies[0]["reasoning_effort"], "low")
         self.assertNotIn("thinking", bodies[0])
@@ -289,6 +291,53 @@ class BaselineTests(unittest.TestCase):
         ):
             main()
         self.assertFalse(conflict_snapshot.exists())
+
+    def test_rate_limit_cooldown_retries_recover_from_429(self):
+        questions = self.directory / "rate_limit_questions.jsonl"
+        questions.write_text(
+            '{"id":"q1","split":"dev","database":"olist","question":"订单共几笔？"}\n',
+            encoding="utf-8",
+        )
+        attempts = []
+
+        def respond(request):
+            attempts.append(request.url.path)
+            if len(attempts) == 1:
+                return Response(429, json={"error": {"message": "rate limited"}})
+            return Response(200, json={
+                "model": "gemini-3.5-flash-lite",
+                "choices": [{"message": {"role": "assistant", "content": '{"action":"sql","sql":"SELECT COUNT(*) FROM orders"}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+            })
+
+        client = OpenAI(
+            base_url="https://model.example/v1",
+            api_key="test-key",
+            max_retries=0,
+            http_client=Client(transport=MockTransport(respond)),
+        )
+        retry_snapshot = self.directory / "retry-first-pass.jsonl"
+        with (
+            patch.dict("os.environ", {
+                "LLM_BASE_URL": "https://model.example/v1",
+                "LLM_API_KEY": "test-key",
+                "LLM_MODEL_NAME": "gemini-3.5-flash-lite",
+            }),
+            patch("src.dataagent.eval.OpenAI", return_value=client),
+            patch.object(sys, "argv", [
+                "eval", "generate", "--db", str(self.database), "--catalog", str(DEMO_CATALOG),
+                "--snapshot", str(retry_snapshot), "--questions", str(questions),
+                "--split", "dev", "--dataset", "olist", "--groups", "C",
+                "--rate-limit-retries", "1", "--rate-limit-wait", "0",
+            ]),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main(), 0)
+
+        self.assertEqual(len(attempts), 2)
+        _, rows = load_snapshot(retry_snapshot)
+        self.assertIsNone(rows[0]["error"])
+        self.assertEqual(rows[0]["draft"]["sql"], "SELECT COUNT(*) FROM orders")
 
 
 class ResultComparisonTests(unittest.TestCase):

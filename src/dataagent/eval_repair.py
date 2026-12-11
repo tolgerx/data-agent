@@ -9,6 +9,7 @@ import sqlite3
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+from time import sleep
 
 from openai import OpenAI
 
@@ -137,6 +138,18 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
     request_timeout = getattr(args, "request_timeout", DEFAULT_REQUEST_TIMEOUT)
     if not math.isfinite(request_timeout) or request_timeout <= 0:
         raise ValueError("request-timeout 须为大于 0 的有限数值。")
+    request_delay = getattr(args, "request_delay", 0.0)
+    if not math.isfinite(request_delay) or request_delay < 0:
+        raise ValueError("request-delay 须为不小于 0 的有限数值。")
+    max_retries = getattr(args, "max_retries", 0)
+    if type(max_retries) is not int or max_retries < 0:
+        raise ValueError("max-retries 须为不小于 0 的整数。")
+    rate_limit_retries = getattr(args, "rate_limit_retries", 0)
+    if type(rate_limit_retries) is not int or rate_limit_retries < 0:
+        raise ValueError("rate-limit-retries 须为不小于 0 的整数。")
+    rate_limit_wait = getattr(args, "rate_limit_wait", 20.0)
+    if not math.isfinite(rate_limit_wait) or rate_limit_wait < 0:
+        raise ValueError("rate-limit-wait 须为不小于 0 的有限数值。")
     executor = SQLiteQuery(args.db, catalog, timeout_seconds=args.query_timeout)
     manifest = {
         "type": "manifest", "version": FORMAT_VERSION, **fingerprints,
@@ -152,9 +165,10 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
         write_line(target, manifest)
         calls: list[ModelCall] = []
         generator = None
+        sent = 0
 
         def ask(question: str, history: list[Attempt], instruction: str | None) -> dict:
-            nonlocal generator
+            nonlocal generator, sent
             if generator is None:
                 base_url, api_key = os.environ.get("LLM_BASE_URL"), os.environ.get("LLM_API_KEY")
                 if not (base_url and api_key):
@@ -162,12 +176,16 @@ def generate_snapshot(args, catalog: Catalog) -> dict:
                 if os.environ.get("LLM_MODEL_NAME", model) != model:
                     raise ValueError("LLM_MODEL_NAME 须与首次输出快照的模型一致。")
                 client = stack.enter_context(
-                    OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=request_timeout)
+                    OpenAI(base_url=base_url, api_key=api_key, max_retries=max_retries, timeout=request_timeout)
                 )
                 generator = openai_generator(
                     client, model, temperature=temperature, disable_thinking=disable_thinking,
-                    reasoning_effort=reasoning_effort, record_call=calls.append,
+                    reasoning_effort=reasoning_effort, rate_limit_retries=rate_limit_retries,
+                    rate_limit_wait=rate_limit_wait, record_call=calls.append,
                 )
+            if request_delay > 0 and sent > 0:
+                sleep(request_delay)
+            sent += 1
             calls.clear()
             draft, error = None, None
             try:
@@ -445,6 +463,22 @@ def main() -> int:
     generation.add_argument(
         "--request-timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
         help=f"单次模型 API 请求超时秒数（默认 {DEFAULT_REQUEST_TIMEOUT:g} 秒）",
+    )
+    generation.add_argument(
+        "--request-delay", type=float, default=0.0,
+        help="相邻模型请求之间的间隔秒数（默认 0，适配免费层限速）",
+    )
+    generation.add_argument(
+        "--max-retries", type=int, default=0,
+        help="OpenAI 客户端内置重试次数（默认 0，适配 429 退避）",
+    )
+    generation.add_argument(
+        "--rate-limit-retries", type=int, default=0,
+        help="遇到 HTTP 429 限流时的冷却重试次数（默认 0）",
+    )
+    generation.add_argument(
+        "--rate-limit-wait", type=float, default=20.0,
+        help="遇到 HTTP 429 限流时的基础等待秒数，线性递增（默认 20 秒）",
     )
     for name in ("repair-snapshot", "references", "report"):
         scoring.add_argument(f"--{name}", type=Path, required=True)
