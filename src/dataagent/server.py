@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import threading
 from pathlib import Path
 from tempfile import mkdtemp
@@ -209,6 +210,10 @@ def create_app(
     spec_by_id = {spec["id"]: spec for spec in _MODEL_SPECS}
     rate_lock = threading.Lock()
     rate_buckets: dict[str, list[float]] = {}
+    write_buckets: dict[str, list[float]] = {}
+    daily_state = {"day": "", "count": 0}
+    chat_lock = threading.Lock()
+    active_chats = 0
 
     def _expected_access_code() -> str | None:
         env_values = _load_env_file(env_file)
@@ -226,30 +231,88 @@ def create_app(
         if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
             raise HTTPException(status_code=401, detail="请输入正确的访问口令。")
 
-    def _rate_limit_rpm() -> int:
+    def _int_setting(name: str, default: int) -> int:
         env_values = _load_env_file(env_file)
-        raw = _resolve_setting("RATE_LIMIT_RPM", env_values, "20")
+        raw = _resolve_setting(name, env_values, str(default))
         try:
             value = int(str(raw).strip())
         except ValueError:
-            return 20
+            return default
         return max(value, 0)
 
-    def _enforce_rate_limit(request: Request) -> None:
-        limit = _rate_limit_rpm()
+    def _client_ip(request: Request) -> str:
+        real_ip = request.headers.get("X-Real-IP", "").strip()
+        if real_ip:
+            return real_ip
+        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        return forwarded or (request.client.host if request.client else "unknown")
+
+    def _check_sliding_window(
+        buckets: dict[str, list[float]],
+        key: str,
+        limit: int,
+        *,
+        detail: str,
+        window: float = 60.0,
+    ) -> None:
         if limit <= 0:
             return
-        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        client_ip = forwarded or (request.client.host if request.client else "unknown")
         now = monotonic()
-        cutoff = now - 60.0
+        cutoff = now - window
         with rate_lock:
-            recent = [ts for ts in rate_buckets.get(client_ip, []) if ts > cutoff]
+            if len(buckets) > 1000:
+                expired = [
+                    k for k, timestamps in buckets.items() if not any(ts > cutoff for ts in timestamps)
+                ]
+                for k in expired:
+                    buckets.pop(k, None)
+            recent = [ts for ts in buckets.get(key, []) if ts > cutoff]
             if len(recent) >= limit:
-                rate_buckets[client_ip] = recent
-                raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试。")
+                buckets[key] = recent
+                raise HTTPException(status_code=429, detail=detail)
             recent.append(now)
-            rate_buckets[client_ip] = recent
+            buckets[key] = recent
+
+    def _enforce_rate_limit(request: Request) -> None:
+        client_ip = _client_ip(request)
+        _check_sliding_window(
+            rate_buckets,
+            client_ip,
+            _int_setting("RATE_LIMIT_RPM", 20),
+            detail="请求过于频繁，请稍后再试。",
+        )
+        global_rpm = _int_setting("GLOBAL_RATE_LIMIT_RPM", 0)
+        if global_rpm > 0:
+            _check_sliding_window(
+                rate_buckets,
+                "__global__",
+                global_rpm,
+                detail="当前并发访问较多，请稍后再试。",
+            )
+        daily_limit = _int_setting("DAILY_LLM_LIMIT", 0)
+        if daily_limit > 0:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            with rate_lock:
+                if daily_state["day"] != today:
+                    daily_state["day"] = today
+                    daily_state["count"] = 0
+                if daily_state["count"] >= daily_limit:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="今日在线体验额度已达上限，请明日再试或使用左侧离线回放案例。",
+                    )
+                daily_state["count"] += 1
+
+    def _enforce_write_rate_limit(request: Request) -> None:
+        limit = _int_setting("WRITE_RATE_LIMIT_RPM", 60)
+        if limit <= 0:
+            return
+        _check_sliding_window(
+            write_buckets,
+            _client_ip(request),
+            limit,
+            detail="操作过于频繁，请稍后再试。",
+        )
 
     def _resolve_sessions_dir(request: Request) -> Path:
         cid = request.headers.get("X-Client-Id", "").strip()
@@ -274,7 +337,13 @@ def create_app(
             })
         return items
 
-    app = FastAPI(title="DataAgent API", version="1.0.0")
+    app = FastAPI(
+        title="DataAgent API",
+        version="1.0.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -383,11 +452,20 @@ def create_app(
     @app.put("/api/sessions/{session_id}")
     def upsert_session(session_id: str, body: SessionUpsertRequest, request: Request) -> dict[str, Any]:
         _require_access(request)
-        if not _SAFE_ID_RE.fullmatch(session_id):
+        _enforce_write_rate_limit(request)
+        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        if len(body.turns) > 80:
+            raise HTTPException(status_code=400, detail="单次会话轮次超出上限。")
         target_dir = _resolve_sessions_dir(request)
+        if target_dir != sessions_dir and not target_dir.exists() and sessions_dir.is_dir():
+            visitor_dirs = [d for d in sessions_dir.iterdir() if d.is_dir()]
+            if len(visitor_dirs) >= 200:
+                raise HTTPException(status_code=503, detail="访客会话目录数量已达上限。")
         target_dir.mkdir(parents=True, exist_ok=True)
         session_path = target_dir / f"{session_id}.json"
+        if not session_path.is_file() and sum(1 for _ in target_dir.glob("*.json")) >= 50:
+            raise HTTPException(status_code=429, detail="单个访客会话数量已达上限。")
         now = datetime.now(timezone.utc).isoformat()
         created_at = now
         existing_title = None
@@ -415,13 +493,17 @@ def create_app(
             "turns": body.turns,
             "is_replay": body.is_replay,
         }
-        session_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        serialized = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
+        if len(serialized.encode("utf-8")) > 256 * 1024:
+            raise HTTPException(status_code=413, detail="会话内容过大。")
+        session_path.write_text(serialized, encoding="utf-8")
         return record
 
     @app.patch("/api/sessions/{session_id}")
     def rename_session(session_id: str, body: SessionRenameRequest, request: Request) -> dict[str, Any]:
         _require_access(request)
-        if not _SAFE_ID_RE.fullmatch(session_id):
+        _enforce_write_rate_limit(request)
+        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
         target_dir = _resolve_sessions_dir(request)
         session_path = target_dir / f"{session_id}.json"
@@ -440,7 +522,8 @@ def create_app(
     @app.delete("/api/sessions/{session_id}")
     def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         _require_access(request)
-        if not _SAFE_ID_RE.fullmatch(session_id):
+        _enforce_write_rate_limit(request)
+        if len(session_id) > 64 or not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
         target_dir = _resolve_sessions_dir(request)
         session_path = target_dir / f"{session_id}.json"
@@ -518,11 +601,13 @@ def create_app(
 
     @app.post("/api/chat/stream")
     async def chat_stream(body: ChatStreamRequest, request: Request):
+        nonlocal active_chats
         _require_access(request)
-        _enforce_rate_limit(request)
         message = body.message.strip()
         if not message:
             raise HTTPException(status_code=400, detail="输入问题不能为空。")
+        if len(message) > 2000:
+            raise HTTPException(status_code=400, detail="输入问题过长（最多 2000 字符）。")
 
         model_id = body.model or _MODEL_SPECS[0]["id"]
         spec = spec_by_id.get(model_id)
@@ -535,7 +620,30 @@ def create_app(
         if orchestrator_factory is None and not (api_key and base_url):
             raise HTTPException(status_code=400, detail=f"模型 {model_id} 尚未配置 API Key。")
 
+        max_conc = _int_setting("MAX_CONCURRENT_CHATS", 4)
+        with chat_lock:
+            if max_conc > 0 and active_chats >= max_conc:
+                raise HTTPException(status_code=503, detail="当前并发查询较多，请稍后再试。")
+            active_chats += 1
+
+        try:
+            _enforce_rate_limit(request)
+        except Exception:
+            with chat_lock:
+                active_chats = max(0, active_chats - 1)
+            raise
+
+        sanitized_history: list[dict[str, Any]] = []
+        for item in body.history[-20:]:
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            if isinstance(entry.get("content"), str) and len(entry["content"]) > 4000:
+                entry["content"] = entry["content"][:4000]
+            sanitized_history.append(entry)
+
         async def event_stream():
+            nonlocal active_chats
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
@@ -549,7 +657,7 @@ def create_app(
                         orchestrator = orchestrator_factory(spec, catalog, semantic_index, executor)
                         trace = orchestrator.run(
                             message,
-                            conversation_history=body.history,
+                            conversation_history=sanitized_history,
                             current_date=local_today,
                             on_event=push,
                         )
@@ -594,12 +702,18 @@ def create_app(
                             )
                             trace = orchestrator.run(
                                 message,
-                                conversation_history=body.history,
+                                conversation_history=sanitized_history,
                                 current_date=local_today,
                                 on_event=push,
                             )
                     try:
                         runs_dir.mkdir(parents=True, exist_ok=True)
+                        web_runs = sorted(
+                            (d for d in runs_dir.iterdir() if d.is_dir() and d.name.startswith("web-")),
+                            key=lambda d: d.stat().st_mtime,
+                        )
+                        for stale in web_runs[:-99] if len(web_runs) >= 100 else ():
+                            shutil.rmtree(stale, ignore_errors=True)
                         run_dir = Path(mkdtemp(prefix="web-", dir=runs_dir))
                         (run_dir / "trace.json").write_text(
                             json.dumps({"model": model_id, **trace}, ensure_ascii=False, indent=2) + "\n",
@@ -612,14 +726,18 @@ def create_app(
                 finally:
                     loop.call_soon_threadsafe(queue.put_nowait, None)
 
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
+            try:
+                thread = threading.Thread(target=worker, daemon=True)
+                thread.start()
 
-            while True:
-                item = await queue.get()
-                if item is None:
-                    break
-                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+            finally:
+                with chat_lock:
+                    active_chats = max(0, active_chats - 1)
 
         return StreamingResponse(
             event_stream(),

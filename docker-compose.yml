@@ -4,6 +4,11 @@ services:
     container_name: dataagent
     restart: unless-stopped
     init: true
+    cpus: "1.5"
+    mem_limit: "2g"
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
     expose:
       - "8765"
     environment:
@@ -12,6 +17,11 @@ services:
       - ./data:/app/data:ro
       - ./workspace:/app/workspace
       - ./.env:/app/.env:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test:
         [
@@ -31,6 +41,11 @@ services:
     restart: unless-stopped
     depends_on:
       - dataagent
+    cpus: "0.5"
+    mem_limit: "512m"
+    pids_limit: 128
+    security_opt:
+      - "no-new-privileges:true"
     ports:
       - "80:80"
       - "443:443"
@@ -41,6 +56,11 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   caddy_data:

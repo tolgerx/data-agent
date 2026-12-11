@@ -1,4 +1,5 @@
 import json
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -337,3 +338,148 @@ class ServerTests(unittest.TestCase):
             json={"message": "再问一句", "model": "deepseek-flash"},
         )
         self.assertEqual(limited.status_code, 429)
+
+    def test_hardening_guards_limits_and_concurrency(self):
+        # 1. Built-in OpenAPI/Swagger routes disabled
+        self.assertEqual(self.client.get("/docs").status_code, 404)
+        self.assertEqual(self.client.get("/redoc").status_code, 404)
+        self.assertEqual(self.client.get("/openapi.json").status_code, 404)
+
+        # 2. Oversized message rejected cleanly before LLM call
+        too_long = self.client.post(
+            "/api/chat/stream",
+            json={"message": "x" * 2001, "model": "deepseek-flash"},
+        )
+        self.assertEqual(too_long.status_code, 400)
+
+        # 3. Oversized session payload / turns rejected
+        too_many_turns = self.client.put(
+            "/api/sessions/sess_turns",
+            json={"title": "t", "turns": [{"id": str(i)} for i in range(81)]},
+        )
+        self.assertEqual(too_many_turns.status_code, 400)
+
+        huge_session = self.client.put(
+            "/api/sessions/sess_huge",
+            json={"title": "h", "turns": [{"id": "1", "content": "a" * (260 * 1024)}]},
+        )
+        self.assertEqual(huge_session.status_code, 413)
+
+        # 4. Daily global cap, X-Real-IP precedence over forged X-Forwarded-For, and concurrency slot
+        env_path = self.root / "hardened.env"
+        env_path.write_text(
+            "LLM_BASE_URL=https://api.deepseek.com\n"
+            "LLM_API_KEY=secret-test-key\n"
+            "RATE_LIMIT_RPM=10\n"
+            "GLOBAL_RATE_LIMIT_RPM=10\n"
+            "DAILY_LLM_LIMIT=2\n"
+            "MAX_CONCURRENT_CHATS=1\n",
+            encoding="utf-8",
+        )
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocking_factory(_spec, catalog, semantic_index, executor):
+            def decider(_payload):
+                started.set()
+                release.wait(timeout=5)
+                return {"action": "chat", "message": "ok", "follow_ups": []}
+
+            return DataAgentOrchestrator(
+                db_path=self.db,
+                catalog=catalog,
+                executor=executor,
+                main_decider=decider,
+                sql_generator=lambda *_a, **_k: {"action": "sql", "sql": "SELECT 1"},
+                semantic_index=semantic_index,
+            )
+
+        app = create_app(
+            self.db,
+            OLIST_CATALOG,
+            env_file=env_path,
+            cases_path=self.cases_file,
+            replay_dir=self.replay_dir,
+            static_dir=self.root / "missing_static",
+            runs_dir=self.root / "runs_hardened",
+            sessions_dir=self.root / "sessions_hardened",
+            orchestrator_factory=blocking_factory,
+        )
+        client = TestClient(app)
+
+        holder_status = []
+
+        def hold_slot():
+            with client.stream(
+                "POST",
+                "/api/chat/stream",
+                headers={"X-Real-IP": "1.1.1.1", "X-Forwarded-For": "2.2.2.2"},
+                json={"message": "第一个请求", "model": "deepseek-flash"},
+            ) as resp:
+                holder_status.append(resp.status_code)
+                resp.read()
+
+        t = threading.Thread(target=hold_slot)
+        t.start()
+        self.assertTrue(started.wait(timeout=3))
+
+        # Second concurrent request must get 503 while first slot is active (and must not burn daily quota)
+        busy = client.post(
+            "/api/chat/stream",
+            headers={"X-Real-IP": "9.9.9.9"},
+            json={"message": "并发抢占", "model": "deepseek-flash"},
+        )
+        self.assertEqual(busy.status_code, 503)
+
+        release.set()
+        t.join(timeout=5)
+        self.assertEqual(holder_status, [200])
+
+        # Second admitted call succeeds (daily quota 2/2 now used)
+        ok2 = client.post(
+            "/api/chat/stream",
+            headers={"X-Real-IP": "3.3.3.3", "X-Forwarded-For": "4.4.4.4"},
+            json={"message": "第二个请求", "model": "deepseek-flash"},
+        )
+        self.assertEqual(ok2.status_code, 200)
+
+        # Third admitted call hits DAILY_LLM_LIMIT=2 -> 429
+        daily_capped = client.post(
+            "/api/chat/stream",
+            headers={"X-Real-IP": "5.5.5.5", "X-Forwarded-For": "6.6.6.6"},
+            json={"message": "超出日限额", "model": "deepseek-flash"},
+        )
+        self.assertEqual(daily_capped.status_code, 429)
+
+        # X-Real-IP takes precedence over forged X-Forwarded-For for per-IP rate limiting
+        spoof_env = self.root / "spoof.env"
+        spoof_env.write_text("RATE_LIMIT_RPM=1\nMAX_CONCURRENT_CHATS=4\n", encoding="utf-8")
+        spoof_app = create_app(
+            self.db,
+            OLIST_CATALOG,
+            env_file=spoof_env,
+            cases_path=self.cases_file,
+            replay_dir=self.replay_dir,
+            static_dir=self.root / "missing_static",
+            runs_dir=self.root / "runs_spoof",
+            sessions_dir=self.root / "sessions_spoof",
+            orchestrator_factory=blocking_factory,
+        )
+        release.set()
+        spoof_client = TestClient(spoof_app)
+        self.assertEqual(
+            spoof_client.post(
+                "/api/chat/stream",
+                headers={"X-Real-IP": "7.7.7.7", "X-Forwarded-For": "8.8.8.1"},
+                json={"message": "第一次", "model": "deepseek-flash"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            spoof_client.post(
+                "/api/chat/stream",
+                headers={"X-Real-IP": "7.7.7.7", "X-Forwarded-For": "8.8.8.2"},
+                json={"message": "伪造XFF重试", "model": "deepseek-flash"},
+            ).status_code,
+            429,
+        )

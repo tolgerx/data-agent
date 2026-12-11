@@ -1,9 +1,26 @@
 {$DOMAIN:data-agent.olgerx.dev} {
+	request_body {
+		max_size 512KB
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+
+	@blocked path /.env* /.git* /wp-* /xmlrpc.php *.php /docs /docs/* /redoc /redoc/* /openapi.json
+	respond @blocked 404
+
 	@sse path /api/chat/stream
 	handle @sse {
 		reverse_proxy dataagent:8765 {
 			flush_interval -1
+			header_up X-Real-IP {remote_host}
 			transport http {
+				dial_timeout 5s
 				response_header_timeout 2m
 				read_timeout 5m
 				write_timeout 5m
@@ -13,6 +30,8 @@
 
 	handle {
 		encode zstd gzip
-		reverse_proxy dataagent:8765
+		reverse_proxy dataagent:8765 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }

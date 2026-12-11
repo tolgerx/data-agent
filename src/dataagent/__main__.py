@@ -92,7 +92,14 @@ def main() -> int:
             from .server import create_app
 
             app = create_app(args.db, args.catalog)
-            uvicorn.run(app, host=args.host, port=args.port)
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                limit_concurrency=64,
+                timeout_keep_alive=5,
+                backlog=512,
+            )
             return 0
 
         if not args.db.is_file() or not args.question.strip():
