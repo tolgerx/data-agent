@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight, ShieldCheck } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ChatTurn } from "../types";
@@ -30,12 +30,22 @@ function formatDuration(ms?: number): string | null {
 }
 
 export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
-  const [expanded, setExpanded] = useState(false);
+  const isStreaming = turn.status === "streaming";
+  const [expanded, setExpanded] = useState(() => isStreaming);
+  const wasStreamingRef = useRef(isStreaming);
+
+  useEffect(() => {
+    if (!wasStreamingRef.current && isStreaming) {
+      setExpanded(true);
+    } else if (wasStreamingRef.current && !isStreaming) {
+      setExpanded(false);
+    }
+    wasStreamingRef.current = isStreaming;
+  }, [isStreaming]);
 
   const retrieval = turn.trace?.semantic_evidence ?? turn.liveRetrieval ?? null;
   const subruns = turn.trace?.subagent_runs ?? turn.liveSubagents ?? [];
   const repairCount = subruns.filter((s) => s.attempts.length > 1).length;
-  const isStreaming = turn.status === "streaming";
   const durationLabel = formatDuration(turn.trace?.elapsed_ms);
 
   if (!isStreaming && turn.steps.length === 0 && !retrieval) {
@@ -55,25 +65,32 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
     summaryText = parts.join(" · ");
   }
 
+  const compressionPct = retrieval
+    ? Math.min(
+        100,
+        Math.round((retrieval.context_chars / Math.max(retrieval.full_context_chars, 1)) * 100)
+      )
+    : null;
+
   return (
-    <div className="mb-2.5">
+    <div className="mb-3">
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-opacity hover:opacity-85"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--pill-bg)]"
           style={{
             background:
-              repairCount > 0 && !isStreaming ? "var(--ok-soft)" : "var(--surface)",
+              repairCount > 0 && !isStreaming ? "var(--ok-soft)" : "var(--pill-bg)",
             color:
-              repairCount > 0 && !isStreaming ? "var(--ok)" : "var(--text-muted)",
+              repairCount > 0 && !isStreaming ? "var(--ok)" : "var(--text-log)",
           }}
         >
           {isStreaming ? (
             <>
               <span
-                className="h-2 w-2 rounded-full animate-pulse"
+                className="h-1.5 w-1.5 rounded-full animate-pulse"
                 style={{ background: "var(--accent)" }}
               />
               <span className="thinking-shimmer">{summaryText}</span>
@@ -97,8 +114,8 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
 
         {turn.isReplay && (
           <span
-            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{ background: "var(--surface-muted)", color: "var(--text-muted)" }}
+            className="rounded-md px-2 py-0.5 text-[11px] font-medium"
+            style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
           >
             回放
           </span>
@@ -115,47 +132,87 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
             className="overflow-hidden"
           >
             <div
-              className="mt-2 space-y-2.5 rounded-xl border px-3.5 py-3 text-xs"
+              className="ml-2 mt-2.5 space-y-2.5 border-l-[1.5px] pl-4 text-xs"
               style={{
-                background: "var(--surface)",
                 borderColor: "var(--border)",
-                color: "var(--text-muted)",
+                color: "var(--text-log)",
               }}
             >
               {turn.steps.length > 0 && (
-                <ul className="space-y-1.5">
+                <ul className="space-y-1">
                   {turn.steps.map((st) => {
                     const act = String(st.decision?.action ?? st.action ?? "");
                     return (
-                      <li key={st.step} className="flex items-center gap-2.5">
-                        <span className="font-mono text-[11px] opacity-70">#{st.step}</span>
-                        <span style={{ color: "var(--text)" }}>{ACTION_LABELS[act] ?? act}</span>
+                      <li key={st.step} className="flex items-center gap-2">
+                        <span className="data-number font-mono text-[11px] opacity-70">
+                          {st.step}.
+                        </span>
+                        <span>{ACTION_LABELS[act] ?? act}</span>
                       </li>
                     );
                   })}
                 </ul>
               )}
 
-              {retrieval && (retrieval.matched_metrics.length > 0 || retrieval.selected_tables.length > 0) && (
-                <div className="flex flex-wrap gap-1.5 border-t pt-2" style={{ borderColor: "var(--border)" }}>
-                  {retrieval.matched_metrics.map((m) => (
-                    <span
-                      key={m.name}
-                      className="rounded-md px-2 py-0.5 text-[11px] font-medium"
-                      style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
-                    >
-                      {m.name}
-                    </span>
-                  ))}
-                  {retrieval.selected_tables.map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-md border px-2 py-0.5 font-mono text-[11px]"
-                      style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
-                    >
-                      {t}
-                    </span>
-                  ))}
+              {retrieval &&
+                (retrieval.matched_metrics.length > 0 || retrieval.selected_tables.length > 0) && (
+                  <div className="space-y-1.5">
+                    <div>命中指标与关联表</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {retrieval.matched_metrics.map((m) => (
+                        <span
+                          key={m.name}
+                          className="rounded-md px-2 py-0.5 text-xs"
+                          style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
+                        >
+                          {m.name}
+                        </span>
+                      ))}
+                      {retrieval.selected_tables.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-md px-2 py-0.5 font-mono text-xs"
+                          style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              {retrieval && retrieval.value_hits.length > 0 && (
+                <div className="space-y-1.5">
+                  <div>字段值域对齐</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {retrieval.value_hits.map((h, i) => (
+                      <span
+                        key={i}
+                        className="rounded-md px-2 py-0.5 text-xs"
+                        style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
+                      >
+                        {h.alias ? `${h.alias} → ` : ""}
+                        <code className="font-mono">
+                          {h.table}.{h.column}={h.canonical_value}
+                        </code>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {compressionPct !== null && (
+                <div className="flex items-center gap-2.5">
+                  <span className="data-number">上下文裁剪率 {compressionPct}%</span>
+                  <div
+                    className="h-1 w-20 overflow-hidden rounded-full"
+                    style={{ background: "var(--pill-bg)" }}
+                  >
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${compressionPct}%`, background: "var(--accent)" }}
+                    />
+                  </div>
                 </div>
               )}
             </div>

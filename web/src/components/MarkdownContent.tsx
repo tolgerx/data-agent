@@ -1,7 +1,11 @@
+import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { sanitizeBusinessProse } from "../utils/format";
 
 export function MarkdownContent({ content }: { content: string }) {
+  const displayContent = useMemo(() => sanitizeBusinessProse(content), [content]);
+
   return (
     <div className="prose-chat">
       <ReactMarkdown
@@ -58,7 +62,7 @@ export function MarkdownContent({ content }: { content: string }) {
           },
         }}
       >
-        {content}
+        {displayContent}
       </ReactMarkdown>
     </div>
   );

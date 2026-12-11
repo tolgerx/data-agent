@@ -18,6 +18,8 @@
   --text-secondary: light-dark(#374151, #c6cac8);
   --text-muted: light-dark(#646466, #949898);
   --text-placeholder: light-dark(#8e8e93, #747878);
+  --pill-bg: light-dark(#f3f4f6, #2a2c2c);
+  --text-log: light-dark(#5c5c5e, #a0a4a4);
 
   --brand: light-dark(#20808d, #2fb4c6);
   --brand-soft: light-dark(#edf7f8, #143035);

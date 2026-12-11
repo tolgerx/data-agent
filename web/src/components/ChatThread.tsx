@@ -301,7 +301,6 @@ export function ChatThread({
                     trace={turn.trace}
                     liveRetrieval={turn.liveRetrieval}
                     liveSubagents={turn.liveSubagents}
-                    defaultExpanded={isLatest}
                   />
 
                   {turn.status !== "streaming" && turn.content && (

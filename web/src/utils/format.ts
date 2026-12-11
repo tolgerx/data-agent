@@ -88,3 +88,23 @@ export function formatCellValue(
   }
   return String(value);
 }
+
+const TECH_PARENS_RE = /[（(]([^()（）]{1,120})[）)]/g;
+const SQL_TECH_MARKER_RE =
+  /(=|`|'[^']*'|\b(?:SELECT|FROM|WHERE|JOIN|GROUP\s+BY|ORDER\s+BY|SUM|COUNT|AVG|NULL|NOT\s+NULL)\b|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|\b[a-z]+\.[a-z_]+\b)/i;
+
+export function sanitizeBusinessProse(text: string): string {
+  if (!text) return "";
+  const segments = text.split(/(```[\s\S]*?```)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      let cleaned = seg.replace(TECH_PARENS_RE, (full, inner: string) =>
+        SQL_TECH_MARKER_RE.test(inner) ? "" : full
+      );
+      cleaned = cleaned.replace(/[ \t]{2,}/g, " ");
+      cleaned = cleaned.replace(/\s+([，。；：、,.!?;:])/g, "$1");
+      return cleaned;
+    })
+    .join("");
+}

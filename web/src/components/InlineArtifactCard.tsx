@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, Code2, Download, Layers, ShieldCheck } from "lucide-react";
+import { Check, Code2, Download, Layers, ShieldCheck } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Area,
@@ -19,10 +19,10 @@ import { SqlCodeBlock } from "./SqlCodeBlock";
 
 type DrawerId = "audit" | "semantics" | null;
 
-const DIAG_LABELS: Record<string, { label: string; color: string; bg: string }> = {
-  ok: { label: "C+_sem 通过", color: "var(--ok)", bg: "var(--ok-soft)" },
-  violation: { label: "C+_sem 拦截", color: "var(--danger)", bg: "var(--danger-soft)" },
-  undecidable: { label: "UNDECIDABLE 放行", color: "var(--warn)", bg: "var(--warn-soft)" },
+const DIAG_SHORT: Record<string, string> = {
+  ok: "C+_sem 通过",
+  violation: "C+_sem 拦截",
+  undecidable: "UNDECIDABLE 放行",
 };
 
 const SERIES_COLORS = ["#20808d", "#4f6bed"];
@@ -32,10 +32,9 @@ interface InlineArtifactCardProps {
   trace?: AgentTrace;
   liveRetrieval?: RetrievalEvidence | null;
   liveSubagents?: SubagentRun[];
-  defaultExpanded?: boolean;
 }
 
-function SemanticsContent({
+function SemanticsTimeline({
   retrieval,
   compressionPct,
 }: {
@@ -43,59 +42,36 @@ function SemanticsContent({
   compressionPct: number;
 }) {
   return (
-    <div className="space-y-3">
+    <div
+      className="ml-1.5 space-y-2.5 border-l-[1.5px] pl-4 text-xs"
+      style={{ borderColor: "var(--border)", color: "var(--text-log)" }}
+    >
       {retrieval.ambiguity_hints.length > 0 && (
-        <div
-          className="rounded-xl border px-3.5 py-2.5 text-xs font-medium"
-          style={{
-            background: "var(--warn-soft)",
-            borderColor: "var(--warn)",
-            color: "var(--warn)",
-          }}
-        >
-          {retrieval.ambiguity_hints[0]}
-        </div>
+        <div style={{ color: "var(--warn)" }}>{retrieval.ambiguity_hints[0]}</div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div
-          className="rounded-xl border p-3.5"
-          style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
-        >
-          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            命中指标
-          </div>
+      {(retrieval.matched_metrics.length > 0 || retrieval.selected_tables.length > 0) && (
+        <div className="space-y-1.5">
+          <div>命中指标与关联表</div>
           <div className="flex flex-wrap gap-1.5">
             {retrieval.matched_metrics.map((m) => (
               <span
                 key={m.name}
-                className="rounded-lg px-2.5 py-1 text-xs font-medium"
-                style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+                className="rounded-md px-2 py-0.5 text-xs"
+                style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
               >
                 {m.name}
               </span>
             ))}
-          </div>
-        </div>
-
-        <div
-          className="rounded-xl border p-3.5"
-          style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
-        >
-          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            关联表与桥接闭包
-          </div>
-          <div className="flex flex-wrap gap-1.5">
             {retrieval.selected_tables.map((t) => {
               const isBridge = retrieval.bridge_tables.includes(t);
               return (
                 <span
                   key={t}
-                  className="rounded-lg border px-2.5 py-1 font-mono text-xs font-medium"
+                  className="rounded-md px-2 py-0.5 font-mono text-xs"
                   style={{
-                    background: isBridge ? "var(--warn-soft)" : "var(--surface)",
-                    borderColor: "var(--border)",
-                    color: isBridge ? "var(--warn)" : "var(--text)",
+                    background: isBridge ? "var(--warn-soft)" : "var(--pill-bg)",
+                    color: isBridge ? "var(--warn)" : "var(--text-log)",
                   }}
                 >
                   {t}
@@ -104,25 +80,17 @@ function SemanticsContent({
             })}
           </div>
         </div>
-      </div>
+      )}
 
       {retrieval.value_hits.length > 0 && (
-        <div
-          className="rounded-xl border p-3.5"
-          style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
-        >
-          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            字段值域对齐
-          </div>
+        <div className="space-y-1.5">
+          <div>字段值域对齐</div>
           <div className="flex flex-wrap gap-1.5">
             {retrieval.value_hits.map((h, i) => (
               <span
                 key={i}
-                className="rounded-lg border px-2.5 py-1 text-xs font-medium"
-                style={{
-                  background: "var(--surface)",
-                  borderColor: "var(--border)",
-                }}
+                className="rounded-md px-2 py-0.5 text-xs"
+                style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
               >
                 {h.alias ? `${h.alias} → ` : ""}
                 <code className="font-mono">
@@ -134,22 +102,16 @@ function SemanticsContent({
         </div>
       )}
 
-      <div
-        className="rounded-xl border p-3.5"
-        style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
-      >
-        <div className="mb-2 flex items-center justify-between text-xs font-medium">
-          <span style={{ color: "var(--text-muted)" }}>上下文裁剪率</span>
-          <span style={{ fontVariantNumeric: "tabular-nums" }}>{compressionPct}%</span>
-        </div>
+      <div className="flex items-center gap-2.5">
+        <span className="data-number">上下文裁剪率 {compressionPct}%</span>
         <div
-          className="h-2 overflow-hidden rounded-full"
-          style={{ background: "var(--surface-muted)" }}
+          className="h-1 w-20 overflow-hidden rounded-full"
+          style={{ background: "var(--pill-bg)" }}
         >
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: `${compressionPct}%` }}
-            transition={{ duration: 0.4, ease: "easeOut" }}
+            transition={{ duration: 0.35, ease: "easeOut" }}
             className="h-full rounded-full"
             style={{ background: "var(--accent)" }}
           />
@@ -164,18 +126,15 @@ export function InlineArtifactCard({
   trace,
   liveRetrieval = null,
   liveSubagents = [],
-  defaultExpanded = true,
 }: InlineArtifactCardProps) {
   const retrieval = trace?.semantic_evidence ?? liveRetrieval;
   const subruns = trace?.subagent_runs ?? liveSubagents;
 
   const [selectedSubIdx, setSelectedSubIdx] = useState(0);
-  const [expanded, setExpanded] = useState(defaultExpanded);
   const [activeDrawer, setActiveDrawer] = useState<DrawerId>(null);
 
   const safeSubIdx = subruns.length > 0 ? Math.min(selectedSubIdx, subruns.length - 1) : 0;
   const activeSubrun = subruns[safeSubIdx] ?? null;
-  const anyRepaired = subruns.some((s) => s.attempts.length > 1);
 
   const chartMeta = useMemo(() => {
     const res = activeSubrun?.result;
@@ -208,7 +167,7 @@ export function InlineArtifactCard({
     return { labelCol, numericCols: chosenCols, data, isSeries, needsDualAxis };
   }, [activeSubrun]);
 
-  if (subruns.length === 0 && !retrieval) {
+  if (subruns.length === 0) {
     return null;
   }
 
@@ -230,662 +189,486 @@ export function InlineArtifactCard({
     URL.revokeObjectURL(url);
   };
 
-  // Retrieval-only card (e.g. clarification turn without SQL execution)
-  if (subruns.length === 0 && retrieval) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
-        className="card-elevated mt-4 overflow-hidden rounded-2xl border"
-        style={{
-          background: "var(--surface-elevated)",
-          borderColor: "var(--border)",
-        }}
-      >
-        <div
-          className="flex items-center justify-between px-4 py-2.5"
-          style={{
-            background: "var(--surface)",
-            borderBottom: expanded ? "1px solid var(--border)" : "none",
-          }}
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--text)" }}>
-            <Layers className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
-            <span>语义依据</span>
-          </span>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? "收起卡片" : "展开卡片"}
-            onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <ChevronDown
-              className="h-4 w-4 transition-transform duration-150"
-              style={{ transform: expanded ? "rotate(0deg)" : "rotate(-90deg)" }}
-            />
-          </button>
-        </div>
-
-        <AnimatePresence initial={false}>
-          {expanded && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="overflow-hidden"
-            >
-              <div className="p-4">
-                <SemanticsContent retrieval={retrieval} compressionPct={compressionPct} />
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.div>
-    );
-  }
-
   const res = activeSubrun?.result ?? null;
   const isSingleRowKpi = Boolean(res && res.rows.length === 1 && res.columns.length <= 4);
   const showTable = Boolean(res && !isSingleRowKpi);
   const gradPrefix = `${turnId.replace(/[^A-Za-z0-9_-]/g, "")}-${safeSubIdx}`;
+  const diagStatus = activeSubrun?.diagnostic?.status;
+  const attemptCount = activeSubrun?.attempts.length ?? 0;
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
-      className="card-elevated mt-4 overflow-hidden rounded-2xl border"
+      transition={{ duration: 0.2, ease: "easeOut" }}
+      className="mt-4 overflow-hidden rounded-[12px] border"
       style={{
         background: "var(--surface-elevated)",
         borderColor: "var(--border)",
       }}
     >
-      {/* Top Header Strip */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-        style={{
-          background: "var(--surface)",
-          borderBottom: expanded ? "1px solid var(--border)" : "none",
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {subruns.length > 1 && (
+      {/* Multi-subquery switcher (only when >1 subquery) */}
+      {subruns.length > 1 && (
+        <div className="flex items-center gap-1.5 px-5 pt-3.5">
+          {subruns.map((sub, idx) => {
+            const active = idx === safeSubIdx;
+            const repaired = sub.attempts.length > 1;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setSelectedSubIdx(idx)}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors"
+                style={{
+                  background: active ? "var(--pill-bg)" : "transparent",
+                  color: active ? "var(--text)" : "var(--text-muted)",
+                }}
+              >
+                {repaired && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ background: "var(--ok)" }}
+                  />
+                )}
+                <span>查询 {idx + 1}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pure Result Content directly on white card */}
+      {res && (
+        <div className="space-y-4 px-5 py-4">
+          {isSingleRowKpi && (
             <div
-              className="inline-flex items-center rounded-xl p-0.5"
-              style={{ background: "var(--surface-muted)" }}
+              className={
+                res.columns.length === 1
+                  ? "flex flex-col"
+                  : `grid gap-4 ${
+                      res.columns.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                    } sm:divide-x`
+              }
+              style={{ borderColor: "var(--border)" }}
             >
-              {subruns.map((sub, idx) => {
-                const active = idx === safeSubIdx;
-                const repaired = sub.attempts.length > 1;
+              {res.columns.map((col, idx) => {
+                const val = res.rows[0][idx];
+                const lower = col.toLowerCase();
+                const isDiff =
+                  lower.includes("diff") || lower.includes("gap") || col.includes("差额");
+                const numVal = typeof val === "number" ? val : null;
+                const valueColor =
+                  isDiff && numVal !== null
+                    ? numVal < 0
+                      ? "var(--danger)"
+                      : numVal > 0
+                        ? "var(--ok)"
+                        : "var(--text)"
+                    : "var(--text)";
+
                 return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSubIdx(idx);
-                      if (!expanded) setExpanded(true);
-                    }}
-                    className="relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium outline-none transition-colors"
-                    style={{
-                      color: active ? "var(--text)" : "var(--text-muted)",
-                    }}
+                  <div
+                    key={col}
+                    className={idx > 0 ? "sm:pl-4" : ""}
+                    style={{ borderColor: "var(--border)" }}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId={`subquery-pill-${turnId}`}
-                        transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                        className="absolute inset-0 rounded-lg shadow-2xs"
-                        style={{ background: "var(--surface-elevated)" }}
-                      />
-                    )}
-                    <span className="relative z-10 inline-flex items-center gap-1.5">
-                      {repaired && (
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{ background: "var(--ok)" }}
-                        />
-                      )}
-                      <span>查询 {idx + 1}</span>
-                    </span>
-                  </button>
+                    <div
+                      className="text-[13px] font-normal"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {formatColumnLabel(col)}
+                    </div>
+                    <div
+                      className={`data-number mt-1.5 whitespace-nowrap font-mono font-medium leading-tight tracking-tight ${
+                        res.columns.length === 1
+                          ? "text-[28px]"
+                          : res.columns.length === 2
+                            ? "text-[24px]"
+                            : "text-[21px]"
+                      }`}
+                      style={{ color: valueColor }}
+                    >
+                      {formatCellValue(val, col, true)}
+                    </div>
+                  </div>
                 );
               })}
             </div>
           )}
 
-          {anyRepaired ? (
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-              style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
+          {chartMeta && (
+            <div className="h-64 w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%">
+                {chartMeta.isSeries ? (
+                  <AreaChart data={chartMeta.data}>
+                    <defs>
+                      {chartMeta.numericCols.map((col, idx) => {
+                        const stroke = SERIES_COLORS[idx % SERIES_COLORS.length];
+                        return (
+                          <linearGradient
+                            key={col.col}
+                            id={`area-${gradPrefix}-${idx}`}
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop offset="0%" stopColor={stroke} stopOpacity={0.22} />
+                            <stop offset="100%" stopColor={stroke} stopOpacity={0.01} />
+                          </linearGradient>
+                        );
+                      })}
+                    </defs>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis
+                      dataKey={chartMeta.labelCol}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                    />
+                    <YAxis
+                      yAxisId="left"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                    />
+                    {chartMeta.needsDualAxis && (
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                      />
+                    )}
+                    <Tooltip
+                      formatter={(value, name) => [
+                        formatCellValue(
+                          Number(value),
+                          String(name),
+                          isMonetaryColumn(String(name))
+                        ),
+                        formatColumnLabel(String(name)),
+                      ]}
+                      contentStyle={{
+                        background: "var(--surface-elevated)",
+                        borderColor: "var(--border)",
+                        borderRadius: "10px",
+                        color: "var(--text)",
+                        fontSize: "12px",
+                        boxShadow: "0 8px 20px var(--shadow-lg)",
+                      }}
+                    />
+                    {chartMeta.numericCols.length > 1 && (
+                      <Legend
+                        formatter={(value) => formatColumnLabel(String(value))}
+                        wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }}
+                      />
+                    )}
+                    {chartMeta.numericCols.map((col, idx) => {
+                      const stroke = SERIES_COLORS[idx % SERIES_COLORS.length];
+                      return (
+                        <Area
+                          key={col.col}
+                          yAxisId={idx === 1 && chartMeta.needsDualAxis ? "right" : "left"}
+                          type="monotone"
+                          dataKey={col.col}
+                          stroke={stroke}
+                          strokeWidth={2}
+                          fill={`url(#area-${gradPrefix}-${idx})`}
+                          dot={{ r: 2.5, fill: stroke }}
+                          activeDot={{ r: 4.5 }}
+                        />
+                      );
+                    })}
+                  </AreaChart>
+                ) : (
+                  <BarChart data={chartMeta.data}>
+                    <defs>
+                      {chartMeta.numericCols.map((col, idx) => {
+                        const fill = SERIES_COLORS[idx % SERIES_COLORS.length];
+                        return (
+                          <linearGradient
+                            key={col.col}
+                            id={`bar-${gradPrefix}-${idx}`}
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop offset="0%" stopColor={fill} stopOpacity={0.92} />
+                            <stop offset="100%" stopColor={fill} stopOpacity={0.68} />
+                          </linearGradient>
+                        );
+                      })}
+                    </defs>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis
+                      dataKey={chartMeta.labelCol}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                    />
+                    <YAxis
+                      yAxisId="left"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                    />
+                    {chartMeta.needsDualAxis && (
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                      />
+                    )}
+                    <Tooltip
+                      formatter={(value, name) => [
+                        formatCellValue(
+                          Number(value),
+                          String(name),
+                          isMonetaryColumn(String(name))
+                        ),
+                        formatColumnLabel(String(name)),
+                      ]}
+                      contentStyle={{
+                        background: "var(--surface-elevated)",
+                        borderColor: "var(--border)",
+                        borderRadius: "10px",
+                        color: "var(--text)",
+                        fontSize: "12px",
+                        boxShadow: "0 8px 20px var(--shadow-lg)",
+                      }}
+                    />
+                    {chartMeta.numericCols.length > 1 && (
+                      <Legend
+                        formatter={(value) => formatColumnLabel(String(value))}
+                        wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }}
+                      />
+                    )}
+                    {chartMeta.numericCols.map((col, idx) => (
+                      <Bar
+                        key={col.col}
+                        yAxisId={idx === 1 && chartMeta.needsDualAxis ? "right" : "left"}
+                        dataKey={col.col}
+                        fill={`url(#bar-${gradPrefix}-${idx})`}
+                        radius={[6, 6, 2, 2]}
+                      />
+                    ))}
+                  </BarChart>
+                )}
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {showTable && res && (
+            <div tabIndex={0} role="region" aria-label="查询结果表" className="table-wrapper scroller">
+              <table>
+                <thead>
+                  <tr>
+                    {res.columns.map((col, ci) => {
+                      const isNumericCol = res.rows.some((r) => typeof r[ci] === "number");
+                      return (
+                        <th
+                          key={col}
+                          className={`px-3.5 py-2.5 text-xs font-medium ${
+                            isNumericCol ? "text-right" : "text-left"
+                          }`}
+                        >
+                          {formatColumnLabel(col)}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {res.rows.map((row, ri) => (
+                    <tr key={ri}>
+                      {row.map((val, ci) => (
+                        <td
+                          key={ci}
+                          className={`border-t px-3.5 py-2 text-[13px] ${
+                            typeof val === "number" ? "text-right" : "text-left"
+                          }`}
+                          style={{ borderColor: "var(--border)" }}
+                        >
+                          {formatCellValue(val, res.columns[ci], false)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Minimal Borderless Bottom Toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-2.5 text-xs"
+        style={{
+          borderColor: "var(--border)",
+          color: "var(--text-muted)",
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-3.5">
+          {(activeSubrun?.sql || attemptCount > 0) && (
+            <button
+              type="button"
+              aria-expanded={activeDrawer === "audit"}
+              onClick={() => setActiveDrawer((prev) => (prev === "audit" ? null : "audit"))}
+              className="inline-flex items-center gap-1.5 font-normal transition-colors hover:text-[var(--text)]"
+              style={{
+                color: activeDrawer === "audit" ? "var(--text)" : "var(--text-muted)",
+              }}
             >
-              <ShieldCheck className="h-3 w-3" />
-              <span>C+_sem 自动纠错</span>
-            </span>
-          ) : (
-            activeSubrun?.diagnostic && (
-              <span
-                className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                style={{
-                  background: DIAG_LABELS[activeSubrun.diagnostic.status]?.bg ?? "var(--surface-muted)",
-                  color: DIAG_LABELS[activeSubrun.diagnostic.status]?.color ?? "var(--text)",
-                }}
-              >
-                {DIAG_LABELS[activeSubrun.diagnostic.status]?.label ?? activeSubrun.diagnostic.status}
-              </span>
-            )
+              <Code2 className="h-3.5 w-3.5" />
+              <span>SQL 与审计</span>
+            </button>
+          )}
+
+          {retrieval && (
+            <button
+              type="button"
+              aria-expanded={activeDrawer === "semantics"}
+              onClick={() =>
+                setActiveDrawer((prev) => (prev === "semantics" ? null : "semantics"))
+              }
+              className="data-number inline-flex items-center gap-1.5 font-normal transition-colors hover:text-[var(--text)]"
+              style={{
+                color: activeDrawer === "semantics" ? "var(--text)" : "var(--text-muted)",
+              }}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>语义依据 {compressionPct}%</span>
+            </button>
+          )}
+
+          {(attemptCount > 1 || diagStatus) && (
+            <button
+              type="button"
+              onClick={() => setActiveDrawer((prev) => (prev === "audit" ? null : "audit"))}
+              className="inline-flex items-center gap-1 font-normal transition-opacity hover:opacity-80"
+              style={{
+                color:
+                  attemptCount > 1 || diagStatus === "ok"
+                    ? "var(--ok)"
+                    : diagStatus === "violation"
+                      ? "var(--danger)"
+                      : "var(--warn)",
+              }}
+            >
+              {attemptCount > 1 ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>自动纠错 {attemptCount} 轮</span>
+                </>
+              ) : diagStatus === "ok" ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>校验通过</span>
+                </>
+              ) : diagStatus === "undecidable" ? (
+                <span>UNDECIDABLE</span>
+              ) : (
+                <span>口径拦截</span>
+              )}
+            </button>
           )}
         </div>
 
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={expanded ? "收起卡片" : "展开卡片"}
-          onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <ChevronDown
-            className="h-4 w-4 transition-transform duration-150"
-            style={{ transform: expanded ? "rotate(0deg)" : "rotate(-90deg)" }}
-          />
-        </button>
+        {trace && (
+          <button
+            type="button"
+            onClick={downloadTrace}
+            aria-label="下载 Trace"
+            className="inline-flex items-center gap-1 font-normal transition-colors hover:text-[var(--text)]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Trace</span>
+          </button>
+        )}
       </div>
 
-      {/* Card Body + Bottom Drawer */}
+      {/* Expandable Progressive Disclosure Drawer */}
       <AnimatePresence initial={false}>
-        {expanded && (
+        {activeDrawer !== null && (
           <motion.div
+            key={activeDrawer}
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="overflow-hidden"
+            className="overflow-hidden border-t"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+            }}
           >
-            {/* Visual-First Hero Results */}
-            {res && (
-              <div className="space-y-4 p-4">
-                {isSingleRowKpi && (
+            <div className="px-5 py-4">
+              {activeDrawer === "audit" && (
+                <div className="space-y-3.5">
                   <div
-                    className={`grid gap-3 ${
-                      res.columns.length === 1
-                        ? "grid-cols-1"
-                        : res.columns.length === 2
-                          ? "sm:grid-cols-2"
-                          : "sm:grid-cols-3"
-                    }`}
+                    className="data-number flex flex-wrap items-center gap-2 text-xs"
+                    style={{ color: "var(--text-log)" }}
                   >
-                    {res.columns.map((col, idx) => {
-                      const val = res.rows[0][idx];
-                      const lower = col.toLowerCase();
-                      const isDiff = lower.includes("diff") || lower.includes("gap") || col.includes("差额");
-                      const numVal = typeof val === "number" ? val : null;
-                      const valueColor =
-                        isDiff && numVal !== null
-                          ? numVal < 0
-                            ? "var(--danger)"
-                            : numVal > 0
-                              ? "var(--ok)"
-                              : "var(--text)"
-                          : "var(--text)";
-                      const accentBar =
-                        isDiff && numVal !== null
-                          ? numVal < 0
-                            ? "var(--danger)"
-                            : "var(--ok)"
-                          : idx === 0
-                            ? "var(--accent)"
-                            : idx === 1
-                              ? "var(--chart-2)"
-                              : "var(--brand)";
-
-                      return (
-                        <div
-                          key={col}
-                          className="relative overflow-hidden rounded-xl border px-4 py-3.5"
-                          style={{
-                            background: "var(--surface)",
-                            borderColor: "var(--border)",
-                          }}
-                        >
-                          <div
-                            className="absolute inset-x-0 top-0 h-[3px]"
-                            style={{ background: accentBar }}
-                          />
-                          <div
-                            className="text-xs font-medium"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {formatColumnLabel(col)}
-                          </div>
-                          <div
-                            className="data-number mt-1.5 font-mono text-2xl font-medium tracking-tight"
-                            style={{
-                              color: valueColor,
-                            }}
-                          >
-                            {formatCellValue(val, col, true)}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {chartMeta && (
-                  <div
-                    className="rounded-xl border p-4"
-                    style={{ background: "var(--surface)", borderColor: "var(--border)" }}
-                  >
-                    <div className="h-64 w-full min-w-0">
-                      <ResponsiveContainer width="100%" height="100%">
-                        {chartMeta.isSeries ? (
-                          <AreaChart data={chartMeta.data}>
-                            <defs>
-                              {chartMeta.numericCols.map((col, idx) => {
-                                const stroke = SERIES_COLORS[idx % SERIES_COLORS.length];
-                                return (
-                                  <linearGradient
-                                    key={col.col}
-                                    id={`area-${gradPrefix}-${idx}`}
-                                    x1="0"
-                                    y1="0"
-                                    x2="0"
-                                    y2="1"
-                                  >
-                                    <stop offset="0%" stopColor={stroke} stopOpacity={0.28} />
-                                    <stop offset="100%" stopColor={stroke} stopOpacity={0.02} />
-                                  </linearGradient>
-                                );
-                              })}
-                            </defs>
-                            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" />
-                            <XAxis
-                              dataKey={chartMeta.labelCol}
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                            />
-                            <YAxis
-                              yAxisId="left"
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                            />
-                            {chartMeta.needsDualAxis && (
-                              <YAxis
-                                yAxisId="right"
-                                orientation="right"
-                                axisLine={false}
-                                tickLine={false}
-                                tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                              />
-                            )}
-                            <Tooltip
-                              formatter={(value, name) => [
-                                formatCellValue(Number(value), String(name), isMonetaryColumn(String(name))),
-                                formatColumnLabel(String(name)),
-                              ]}
-                              contentStyle={{
-                                background: "var(--surface-elevated)",
-                                borderColor: "var(--border)",
-                                borderRadius: "12px",
-                                color: "var(--text)",
-                                fontSize: "12px",
-                                boxShadow: "0 8px 20px var(--shadow-lg)",
-                              }}
-                            />
-                            {chartMeta.numericCols.length > 1 && (
-                              <Legend
-                                formatter={(value) => formatColumnLabel(String(value))}
-                                wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }}
-                              />
-                            )}
-                            {chartMeta.numericCols.map((col, idx) => {
-                              const stroke = SERIES_COLORS[idx % SERIES_COLORS.length];
-                              return (
-                                <Area
-                                  key={col.col}
-                                  yAxisId={idx === 1 && chartMeta.needsDualAxis ? "right" : "left"}
-                                  type="monotone"
-                                  dataKey={col.col}
-                                  stroke={stroke}
-                                  strokeWidth={2.2}
-                                  fill={`url(#area-${gradPrefix}-${idx})`}
-                                  dot={{ r: 3, fill: stroke }}
-                                  activeDot={{ r: 5 }}
-                                />
-                              );
-                            })}
-                          </AreaChart>
-                        ) : (
-                          <BarChart data={chartMeta.data}>
-                            <defs>
-                              {chartMeta.numericCols.map((col, idx) => {
-                                const fill = SERIES_COLORS[idx % SERIES_COLORS.length];
-                                return (
-                                  <linearGradient
-                                    key={col.col}
-                                    id={`bar-${gradPrefix}-${idx}`}
-                                    x1="0"
-                                    y1="0"
-                                    x2="0"
-                                    y2="1"
-                                  >
-                                    <stop offset="0%" stopColor={fill} stopOpacity={0.95} />
-                                    <stop offset="100%" stopColor={fill} stopOpacity={0.68} />
-                                  </linearGradient>
-                                );
-                              })}
-                            </defs>
-                            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" />
-                            <XAxis
-                              dataKey={chartMeta.labelCol}
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                            />
-                            <YAxis
-                              yAxisId="left"
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                            />
-                            {chartMeta.needsDualAxis && (
-                              <YAxis
-                                yAxisId="right"
-                                orientation="right"
-                                axisLine={false}
-                                tickLine={false}
-                                tick={{ fontSize: 12, fill: "var(--text-muted)" }}
-                              />
-                            )}
-                            <Tooltip
-                              formatter={(value, name) => [
-                                formatCellValue(Number(value), String(name), isMonetaryColumn(String(name))),
-                                formatColumnLabel(String(name)),
-                              ]}
-                              contentStyle={{
-                                background: "var(--surface-elevated)",
-                                borderColor: "var(--border)",
-                                borderRadius: "12px",
-                                color: "var(--text)",
-                                fontSize: "12px",
-                                boxShadow: "0 8px 20px var(--shadow-lg)",
-                              }}
-                            />
-                            {chartMeta.numericCols.length > 1 && (
-                              <Legend
-                                formatter={(value) => formatColumnLabel(String(value))}
-                                wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }}
-                              />
-                            )}
-                            {chartMeta.numericCols.map((col, idx) => (
-                              <Bar
-                                key={col.col}
-                                yAxisId={idx === 1 && chartMeta.needsDualAxis ? "right" : "left"}
-                                dataKey={col.col}
-                                fill={`url(#bar-${gradPrefix}-${idx})`}
-                                radius={[8, 8, 2, 2]}
-                              />
-                            ))}
-                          </BarChart>
-                        )}
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-
-                {showTable && res && (
-                  <div tabIndex={0} role="region" aria-label="查询结果表" className="table-wrapper scroller">
-                    <table>
-                      <thead>
-                        <tr>
-                          {res.columns.map((col, ci) => {
-                            const isNumericCol = res.rows.some((r) => typeof r[ci] === "number");
-                            return (
-                              <th
-                                key={col}
-                                className={`px-3.5 py-2.5 text-xs font-medium ${
-                                  isNumericCol ? "text-right" : "text-left"
-                                }`}
-                              >
-                                {formatColumnLabel(col)}
-                              </th>
-                            );
-                          })}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {res.rows.map((row, ri) => (
-                          <tr key={ri}>
-                            {row.map((val, ci) => (
-                              <td
-                                key={ci}
-                                className={`border-t px-3.5 py-2 text-[13px] ${
-                                  typeof val === "number" ? "text-right" : "text-left"
-                                }`}
-                                style={{ borderColor: "var(--border)" }}
-                              >
-                                {formatCellValue(val, res.columns[ci], false)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Bottom Interactive Audit / Semantics Drawer Bar */}
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2.5"
-              style={{
-                background: "var(--surface)",
-                borderColor: "var(--border)",
-              }}
-            >
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(activeSubrun?.sql || (activeSubrun?.attempts.length ?? 0) > 0) && (
-                  <button
-                    type="button"
-                    aria-expanded={activeDrawer === "audit"}
-                    onClick={() => setActiveDrawer((prev) => (prev === "audit" ? null : "audit"))}
-                    className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-                    style={{
-                      background:
-                        activeDrawer === "audit"
-                          ? "var(--surface-elevated)"
-                          : "transparent",
-                      borderColor:
-                        activeDrawer === "audit"
-                          ? "var(--border-strong)"
-                          : "var(--border)",
-                      color: activeDrawer === "audit" ? "var(--text)" : "var(--text-muted)",
-                    }}
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                    <span>SQL 与审计</span>
-                    {activeSubrun && activeSubrun.attempts.length > 1 && (
-                      <span
-                        className="rounded-full px-1.5 py-0.2 text-[10px] font-medium"
-                        style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
-                      >
-                        纠错 {activeSubrun.attempts.length} 轮
+                    <span>只读沙箱</span>
+                    {diagStatus && (
+                      <span>· {DIAG_SHORT[diagStatus] ?? diagStatus}</span>
+                    )}
+                    {trace && (
+                      <span>
+                        · {trace.total_model_calls} 次调用 · {trace.total_tokens ?? "-"} tokens ·{" "}
+                        {trace.elapsed_ms} ms
                       </span>
                     )}
-                  </button>
-                )}
+                  </div>
 
-                {retrieval && (
-                  <button
-                    type="button"
-                    aria-expanded={activeDrawer === "semantics"}
-                    onClick={() =>
-                      setActiveDrawer((prev) => (prev === "semantics" ? null : "semantics"))
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-                    style={{
-                      background:
-                        activeDrawer === "semantics"
-                          ? "var(--surface-elevated)"
-                          : "transparent",
-                      borderColor:
-                        activeDrawer === "semantics"
-                          ? "var(--border-strong)"
-                          : "var(--border)",
-                      color:
-                        activeDrawer === "semantics" ? "var(--text)" : "var(--text-muted)",
-                    }}
-                  >
-                    <Layers className="h-3.5 w-3.5" />
-                    <span>语义依据</span>
-                    <span
-                      className="rounded-full px-1.5 py-0.2 text-[10px] font-medium"
-                      style={{
-                        background: "var(--surface-muted)",
-                        color: "var(--text-muted)",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
+                  {activeSubrun?.sql && <SqlCodeBlock sql={activeSubrun.sql} />}
+
+                  {activeSubrun && activeSubrun.attempts.length > 1 && (
+                    <div
+                      className="ml-1.5 space-y-3 border-l-[1.5px] pl-4"
+                      style={{ borderColor: "var(--border)" }}
                     >
-                      {compressionPct}%
-                    </span>
-                  </button>
-                )}
-              </div>
+                      <div className="text-xs font-medium" style={{ color: "var(--text-log)" }}>
+                        自动纠错轨迹（{activeSubrun.attempts.length} 轮）
+                      </div>
+                      {activeSubrun.attempts.map((att) => (
+                        <div key={att.round} className="space-y-1.5">
+                          <div className="flex items-center gap-2 text-xs font-medium">
+                            <span style={{ color: "var(--text)" }}>第 {att.round + 1} 轮</span>
+                            <span
+                              className="rounded-md px-1.5 py-0.5 text-[11px]"
+                              style={{
+                                background: att.error ? "var(--danger-soft)" : "var(--ok-soft)",
+                                color: att.error ? "var(--danger)" : "var(--ok)",
+                              }}
+                            >
+                              {att.error ? "拦截 / 重修" : "通过"}
+                            </span>
+                          </div>
+                          {att.error && (
+                            <div className="text-xs" style={{ color: "var(--danger)" }}>
+                              {att.error}
+                            </div>
+                          )}
+                          {att.sql && <SqlCodeBlock sql={att.sql} compact />}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-              {trace && (
-                <button
-                  type="button"
-                  onClick={downloadTrace}
-                  aria-label="下载 Trace"
-                  className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-[var(--surface-muted)]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Trace</span>
-                </button>
+              {activeDrawer === "semantics" && retrieval && (
+                <SemanticsTimeline retrieval={retrieval} compressionPct={compressionPct} />
               )}
             </div>
-
-            {/* Expandable Drawer Content */}
-            <AnimatePresence initial={false}>
-              {activeDrawer !== null && (
-                <motion.div
-                  key={activeDrawer}
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
-                  className="overflow-hidden border-t"
-                  style={{
-                    background: "var(--surface)",
-                    borderColor: "var(--border)",
-                  }}
-                >
-                  <div className="p-4">
-                    {activeDrawer === "audit" && (
-                      <div className="space-y-3.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
-                            style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
-                          >
-                            只读沙箱
-                          </span>
-                          {activeSubrun?.diagnostic && (
-                            <span
-                              className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                              style={{
-                                background:
-                                  DIAG_LABELS[activeSubrun.diagnostic.status]?.bg ??
-                                  "var(--surface-muted)",
-                                color:
-                                  DIAG_LABELS[activeSubrun.diagnostic.status]?.color ??
-                                  "var(--text)",
-                              }}
-                            >
-                              {DIAG_LABELS[activeSubrun.diagnostic.status]?.label ??
-                                activeSubrun.diagnostic.status}
-                            </span>
-                          )}
-                          {trace && (
-                            <span
-                              className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-                              style={{
-                                background: "var(--surface-elevated)",
-                                borderColor: "var(--border)",
-                                color: "var(--text-muted)",
-                                fontVariantNumeric: "tabular-nums",
-                              }}
-                            >
-                              {trace.total_model_calls} 次调用 · {trace.total_tokens ?? "-"} tokens ·{" "}
-                              {trace.elapsed_ms} ms
-                            </span>
-                          )}
-                        </div>
-
-                        {activeSubrun?.sql && <SqlCodeBlock sql={activeSubrun.sql} />}
-
-                        {activeSubrun && activeSubrun.attempts.length > 1 && (
-                          <div className="space-y-2.5">
-                            <div
-                              className="text-xs font-medium"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              自动纠错轨迹（{activeSubrun.attempts.length} 轮）
-                            </div>
-                            {activeSubrun.attempts.map((att) => (
-                              <div
-                                key={att.round}
-                                className="space-y-2 rounded-xl border p-3.5"
-                                style={{
-                                  background: "var(--surface-elevated)",
-                                  borderColor: "var(--border)",
-                                }}
-                              >
-                                <div className="flex items-center gap-2 text-xs font-medium">
-                                  <span>第 {att.round + 1} 轮</span>
-                                  <span
-                                    className="rounded-full px-2 py-0.5 text-[11px]"
-                                    style={{
-                                      background: att.error
-                                        ? "var(--danger-soft)"
-                                        : "var(--ok-soft)",
-                                      color: att.error ? "var(--danger)" : "var(--ok)",
-                                    }}
-                                  >
-                                    {att.error ? "拦截 / 重修" : "通过"}
-                                  </span>
-                                </div>
-                                {att.error && (
-                                  <div
-                                    className="text-xs font-medium"
-                                    style={{ color: "var(--danger)" }}
-                                  >
-                                    {att.error}
-                                  </div>
-                                )}
-                                {att.sql && <SqlCodeBlock sql={att.sql} compact />}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {activeDrawer === "semantics" && retrieval && (
-                      <SemanticsContent retrieval={retrieval} compressionPct={compressionPct} />
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
