@@ -106,7 +106,7 @@ export function ChatThread({
             >
               <Sparkles className="h-5 w-5" />
             </span>
-            <h1 className="text-center text-2xl font-semibold tracking-tight sm:text-[28px]">
+            <h1 className="text-center text-[24px] font-normal tracking-tight sm:text-[26px]">
               今天想分析什么数据？
             </h1>
           </div>
@@ -132,11 +132,11 @@ export function ChatThread({
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.99 }}
                 onClick={() => onSend(prompt)}
-                className="rounded-2xl border px-4 py-3.5 text-left text-[13px] font-medium leading-relaxed transition-colors hover:border-[var(--border-strong)]"
+                className="rounded-2xl border px-4 py-3.5 text-left text-[14px] font-normal leading-[1.55] transition-colors hover:border-[var(--border-strong)]"
                 style={{
                   background: "var(--surface-elevated)",
                   borderColor: "var(--border)",
-                  color: "var(--text)",
+                  color: "var(--text-secondary)",
                 }}
               >
                 {prompt}

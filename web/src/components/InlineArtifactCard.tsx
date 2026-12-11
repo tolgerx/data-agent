@@ -25,7 +25,7 @@ const DIAG_LABELS: Record<string, { label: string; color: string; bg: string }> 
   undecidable: { label: "UNDECIDABLE 放行", color: "var(--warn)", bg: "var(--warn-soft)" },
 };
 
-const SERIES_COLORS = ["#2563eb", "#10b981"];
+const SERIES_COLORS = ["#20808d", "#4f6bed"];
 
 interface InlineArtifactCardProps {
   turnId: string;
@@ -62,7 +62,7 @@ function SemanticsContent({
           className="rounded-xl border p-3.5"
           style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
         >
-          <div className="mb-2 text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
             命中指标
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -82,7 +82,7 @@ function SemanticsContent({
           className="rounded-xl border p-3.5"
           style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
         >
-          <div className="mb-2 text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
             关联表与桥接闭包
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -111,7 +111,7 @@ function SemanticsContent({
           className="rounded-xl border p-3.5"
           style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
         >
-          <div className="mb-2 text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+          <div className="mb-2 text-xs font-medium" style={{ color: "var(--text-muted)" }}>
             字段值域对齐
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -138,7 +138,7 @@ function SemanticsContent({
         className="rounded-xl border p-3.5"
         style={{ background: "var(--surface-elevated)", borderColor: "var(--border)" }}
       >
-        <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+        <div className="mb-2 flex items-center justify-between text-xs font-medium">
           <span style={{ color: "var(--text-muted)" }}>上下文裁剪率</span>
           <span style={{ fontVariantNumeric: "tabular-nums" }}>{compressionPct}%</span>
         </div>
@@ -250,7 +250,7 @@ export function InlineArtifactCard({
             borderBottom: expanded ? "1px solid var(--border)" : "none",
           }}
         >
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--text)" }}>
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--text)" }}>
             <Layers className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
             <span>语义依据</span>
           </span>
@@ -359,7 +359,7 @@ export function InlineArtifactCard({
 
           {anyRepaired ? (
             <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
               style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
             >
               <Sparkles className="h-3 w-3" />
@@ -368,7 +368,7 @@ export function InlineArtifactCard({
           ) : (
             activeSubrun?.diagnostic && (
               <span
-                className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                 style={{
                   background: DIAG_LABELS[activeSubrun.diagnostic.status]?.bg ?? "var(--surface-muted)",
                   color: DIAG_LABELS[activeSubrun.diagnostic.status]?.color ?? "var(--text)",
@@ -462,10 +462,9 @@ export function InlineArtifactCard({
                             {formatColumnLabel(col)}
                           </div>
                           <div
-                            className="mt-1.5 text-2xl font-semibold tracking-tight"
+                            className="data-number mt-1.5 font-mono text-2xl font-medium tracking-tight"
                             style={{
                               color: valueColor,
-                              fontVariantNumeric: "tabular-nums",
                             }}
                           >
                             {formatCellValue(val, col, true)}
@@ -650,7 +649,7 @@ export function InlineArtifactCard({
                             return (
                               <th
                                 key={col}
-                                className={`px-3.5 py-2.5 text-xs font-semibold ${
+                                className={`px-3.5 py-2.5 text-xs font-medium ${
                                   isNumericCol ? "text-right" : "text-left"
                                 }`}
                               >
@@ -714,7 +713,7 @@ export function InlineArtifactCard({
                     <span>SQL 与审计</span>
                     {activeSubrun && activeSubrun.attempts.length > 1 && (
                       <span
-                        className="rounded-full px-1.5 py-0.2 text-[10px] font-semibold"
+                        className="rounded-full px-1.5 py-0.2 text-[10px] font-medium"
                         style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
                       >
                         纠错 {activeSubrun.attempts.length} 轮
@@ -794,14 +793,14 @@ export function InlineArtifactCard({
                       <div className="space-y-3.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+                            className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
                             style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
                           >
                             只读沙箱
                           </span>
                           {activeSubrun?.diagnostic && (
                             <span
-                              className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                              className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                               style={{
                                 background:
                                   DIAG_LABELS[activeSubrun.diagnostic.status]?.bg ??
@@ -836,7 +835,7 @@ export function InlineArtifactCard({
                         {activeSubrun && activeSubrun.attempts.length > 1 && (
                           <div className="space-y-2.5">
                             <div
-                              className="text-xs font-semibold"
+                              className="text-xs font-medium"
                               style={{ color: "var(--text-muted)" }}
                             >
                               自动纠错轨迹（{activeSubrun.attempts.length} 轮）
@@ -850,7 +849,7 @@ export function InlineArtifactCard({
                                   borderColor: "var(--border)",
                                 }}
                               >
-                                <div className="flex items-center gap-2 text-xs font-semibold">
+                                <div className="flex items-center gap-2 text-xs font-medium">
                                   <span>第 {att.round + 1} 轮</span>
                                   <span
                                     className="rounded-full px-2 py-0.5 text-[11px]"

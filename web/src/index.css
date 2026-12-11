@@ -4,24 +4,31 @@
   color-scheme: light dark;
   interpolate-size: allow-keywords;
 
-  --bg: light-dark(#ffffff, #09090b);
-  --sidebar-bg: light-dark(#fafafa, #111113);
-  --sidebar-hover: light-dark(#f4f4f5, #1f1f23);
-  --sidebar-active: light-dark(#e4e4e7, #27272a);
-  --surface: light-dark(#fafafa, #111113);
-  --surface-elevated: light-dark(#ffffff, #18181b);
-  --surface-muted: light-dark(#f4f4f5, #27272a);
-  --bubble-user: light-dark(#f4f4f5, #27272a);
-  --border: light-dark(#e4e4e7, #27272a);
-  --border-strong: light-dark(#d4d4d8, #3f3f46);
-  --text: light-dark(#09090b, #fafafa);
-  --text-muted: light-dark(#52525b, #a1a1aa);
+  --bg: light-dark(#ffffff, #191a1a);
+  --sidebar-bg: light-dark(#f8f8f8, #202222);
+  --sidebar-hover: light-dark(#f0f0f0, #2a2c2c);
+  --sidebar-active: light-dark(#eaeaea, #303333);
+  --surface: light-dark(#f8f8f8, #202222);
+  --surface-elevated: light-dark(#ffffff, #202222);
+  --surface-muted: light-dark(#f0f0f0, #2a2c2c);
+  --bubble-user: light-dark(#f3f3f3, #2a2c2c);
+  --border: light-dark(#e5e5e5, #2f3232);
+  --border-strong: light-dark(#d1d5db, #454949);
+  --text: light-dark(#191a1a, #eceeed);
+  --text-secondary: light-dark(#374151, #c6cac8);
+  --text-muted: light-dark(#646466, #949898);
+  --text-placeholder: light-dark(#8e8e93, #747878);
 
-  --brand: light-dark(#2563eb, #60a5fa);
-  --brand-soft: light-dark(#eff6ff, #172554);
-  --accent: light-dark(#2563eb, #60a5fa);
-  --accent-soft: light-dark(#eff6ff, #172554);
-  --chart-2: light-dark(#10b981, #34d399);
+  --brand: light-dark(#20808d, #2fb4c6);
+  --brand-soft: light-dark(#edf7f8, #143035);
+  --accent: light-dark(#20808d, #2fb4c6);
+  --accent-soft: light-dark(#edf7f8, #143035);
+  --btn-submit-bg: light-dark(#191a1a, #eceeed);
+  --btn-submit-text: light-dark(#ffffff, #191a1a);
+  --btn-submit-disabled: light-dark(#e5e5e5, #323535);
+  --btn-submit-disabled-text: light-dark(#8e8e93, #646868);
+  --chart-2: light-dark(#4f6bed, #818cf8);
+
   --ok: light-dark(#15803d, #4ade80);
   --ok-soft: light-dark(#f0fdf4, #052e16);
   --warn: light-dark(#b45309, #fbbf24);
@@ -29,10 +36,13 @@
   --danger: light-dark(#b91c1c, #f87171);
   --danger-soft: light-dark(#fef2f2, #450a0a);
 
-  --shadow-sm: light-dark(rgba(9, 9, 11, 0.04), rgba(0, 0, 0, 0.35));
-  --shadow-lg: light-dark(rgba(9, 9, 11, 0.08), rgba(0, 0, 0, 0.55));
-  --scrollbar-thumb: light-dark(#d4d4d8, #3f3f46);
+  --shadow-sm: light-dark(rgba(25, 26, 26, 0.04), rgba(0, 0, 0, 0.30));
+  --shadow-lg: light-dark(rgba(25, 26, 26, 0.08), rgba(0, 0, 0, 0.50));
+  --scrollbar-thumb: light-dark(#d4d4d8, #3f4242);
   --scrollbar-track: transparent;
+
+  --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "MiSans", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -50,8 +60,28 @@ body,
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
+  font-weight: 400;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.data-number,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-input::placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
 }
 
 .card-elevated {
@@ -132,7 +162,7 @@ body,
 
 .sql-kw {
   color: #93c5fd;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .sql-fn {
@@ -155,7 +185,8 @@ body,
 /* Assistant prose markdown typography */
 .prose-chat {
   font-size: 15px;
-  line-height: 1.78;
+  font-weight: 400;
+  line-height: 1.6;
   color: var(--text);
 }
 
@@ -190,7 +221,7 @@ body,
 }
 
 .prose-chat strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .prose-chat blockquote {
@@ -205,7 +236,7 @@ body,
 .prose-chat h3 {
   margin-top: 1rem;
   margin-bottom: 0.5rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.4;
 }
 

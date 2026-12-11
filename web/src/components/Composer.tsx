@@ -97,7 +97,7 @@ export function Composer({
           }}
           placeholder="输入业务问题"
           aria-label="输入业务问题"
-          className="scroller max-h-40 min-h-[28px] w-full resize-none bg-transparent text-[15px] leading-relaxed outline-none placeholder:opacity-55"
+          className="composer-input scroller max-h-40 min-h-[28px] w-full resize-none bg-transparent text-[15px] leading-relaxed outline-none"
           style={{ color: "var(--text)" }}
         />
 
@@ -184,10 +184,14 @@ export function Composer({
               aria-label="发送"
               whileHover={canSend ? { scale: 1.05 } : undefined}
               whileTap={canSend ? { scale: 0.94 } : undefined}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-25"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors"
               style={{
-                background: "var(--brand)",
-                color: "#ffffff",
+                background:
+                  canSend || isStreaming ? "var(--btn-submit-bg)" : "var(--btn-submit-disabled)",
+                color:
+                  canSend || isStreaming
+                    ? "var(--btn-submit-text)"
+                    : "var(--btn-submit-disabled-text)",
               }}
             >
               {isStreaming ? (

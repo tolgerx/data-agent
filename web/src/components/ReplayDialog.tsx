@@ -72,7 +72,7 @@ export function ReplayDialog({ open, cases, onClose, onSelectCase }: ReplayDialo
         className="flex items-center justify-between border-b px-5 py-4"
         style={{ borderColor: "var(--border)" }}
       >
-        <h2 id="replay-dialog-title" className="text-[15px] font-semibold">
+        <h2 id="replay-dialog-title" className="text-[15px] font-medium">
           离线案例回放
         </h2>
         <button

@@ -102,7 +102,7 @@ function SidebarContent({
       }}
     >
       <div className="flex h-12 shrink-0 items-center justify-between px-4">
-        <span className="text-[17px] font-semibold tracking-tight">DataAgent</span>
+        <span className="text-[17px] font-medium tracking-tight">DataAgent</span>
 
         <button
           type="button"
@@ -138,7 +138,7 @@ function SidebarContent({
             {groups.map((group) => (
               <div key={group.label}>
                 <div
-                  className="px-2 pb-1 text-[11px] font-semibold tracking-wide"
+                  className="px-2 pb-1 text-[11px] font-medium tracking-wide"
                   style={{ color: "var(--text-muted)" }}
                 >
                   {group.label}
@@ -251,7 +251,7 @@ function SidebarContent({
               <span>离线回放</span>
             </span>
             <span
-              className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+              className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
               style={{
                 background: "var(--surface-elevated)",
                 color: "var(--text-muted)",

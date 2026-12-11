@@ -21,7 +21,7 @@ export function MarkdownContent({ content }: { content: string }) {
           },
           th({ children }) {
             return (
-              <th className="border-b px-3 py-2 font-semibold" style={{ borderColor: "var(--border)" }}>
+              <th className="border-b px-3 py-2 font-medium" style={{ borderColor: "var(--border)" }}>
                 {children}
               </th>
             );
