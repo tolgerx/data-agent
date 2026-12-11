@@ -73,6 +73,7 @@ class ServerTests(unittest.TestCase):
             replay_dir=self.replay_dir,
             static_dir=self.root / "missing_static",
             runs_dir=self.root / "runs",
+            sessions_dir=self.root / "sessions",
             orchestrator_factory=mock_factory,
         )
         self.client = TestClient(self.app)
@@ -125,3 +126,63 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(events[-1]["trace"]["status"], "success")
         self.assertEqual(events[-1]["trace"]["subagent_runs"][0]["result"]["rows"], [[150.0]])
         self.assertEqual(self.seen_histories[0], history)
+
+    def test_session_persistence_crud_and_path_traversal_guard(self):
+        empty = self.client.get("/api/sessions")
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()["sessions"], [])
+
+        s1 = self.client.put(
+            "/api/sessions/sess_001",
+            json={
+                "title": "圣保罗州成交额查询",
+                "model": "deepseek-flash",
+                "turns": [
+                    {"id": "u-1", "role": "user", "content": "成交额多少？", "steps": []},
+                    {"id": "a-1", "role": "assistant", "content": "150.0 BRL", "status": "success", "steps": []},
+                ],
+            },
+        )
+        self.assertEqual(s1.status_code, 200)
+        self.assertEqual(s1.json()["title"], "圣保罗州成交额查询")
+
+        s2 = self.client.put(
+            "/api/sessions/sess_002",
+            json={
+                "title": "   ",
+                "model": "deepseek-v4-pro",
+                "turns": [{"id": "u-2", "role": "user", "content": "订单数", "steps": []}],
+            },
+        )
+        self.assertEqual(s2.status_code, 200)
+        self.assertEqual(s2.json()["title"], "新对话")
+
+        listing = self.client.get("/api/sessions")
+        self.assertEqual(listing.status_code, 200)
+        sessions = listing.json()["sessions"]
+        self.assertEqual([s["id"] for s in sessions], ["sess_002", "sess_001"])
+        self.assertEqual(sessions[0]["turn_count"], 1)
+        self.assertEqual(sessions[1]["turn_count"], 2)
+
+        detail = self.client.get("/api/sessions/sess_001")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(len(detail.json()["turns"]), 2)
+
+        renamed = self.client.patch("/api/sessions/sess_001", json={"title": "圣保罗 GMV 核查"})
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["title"], "圣保罗 GMV 核查")
+
+        blank_rename = self.client.patch("/api/sessions/sess_001", json={"title": "   "})
+        self.assertEqual(blank_rename.status_code, 400)
+
+        deleted = self.client.delete("/api/sessions/sess_002")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()["status"], "deleted")
+
+        after_delete = self.client.get("/api/sessions")
+        self.assertEqual([s["id"] for s in after_delete.json()["sessions"]], ["sess_001"])
+
+        self.assertEqual(self.client.get("/api/sessions/..secret").status_code, 400)
+        self.assertEqual(self.client.put("/api/sessions/..secret", json={"title": "x"}).status_code, 400)
+        self.assertEqual(self.client.get("/api/sessions/missing_sess").status_code, 404)
+        self.assertEqual(self.client.delete("/api/sessions/missing_sess").status_code, 404)

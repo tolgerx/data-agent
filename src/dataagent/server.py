@@ -1,6 +1,7 @@
 """FastAPI SSE server for the lightweight interactive DataAgent web demo."""
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -73,6 +74,29 @@ class ChatStreamRequest(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list)
 
 
+class SessionUpsertRequest(BaseModel):
+    title: str
+    model: str | None = None
+    turns: list[dict[str, Any]] = Field(default_factory=list)
+    is_replay: bool = False
+
+
+class SessionRenameRequest(BaseModel):
+    title: str
+
+
+def _session_summary(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": data.get("id", ""),
+        "title": data.get("title", "新对话"),
+        "created_at": data.get("created_at", ""),
+        "updated_at": data.get("updated_at", ""),
+        "model": data.get("model"),
+        "turn_count": len(data.get("turns", [])),
+        "is_replay": bool(data.get("is_replay", False)),
+    }
+
+
 def _load_env_file(path: Path) -> dict[str, str]:
     loaded: dict[str, str] = {}
     if not path.is_file():
@@ -106,6 +130,7 @@ def create_app(
     replay_dir: Path = Path("workspace/eval/agent_cases_v1_deepseek_flash"),
     static_dir: Path = Path("web/dist"),
     runs_dir: Path = Path("workspace/runs"),
+    sessions_dir: Path = Path("workspace/sessions"),
     query_timeout: float = 10.0,
     request_timeout: float = 60.0,
     orchestrator_factory=None,
@@ -198,6 +223,84 @@ def create_app(
         if not trace_path.is_file():
             raise HTTPException(status_code=404, detail="未找到对应的离线回放轨迹。")
         return json.loads(trace_path.read_text(encoding="utf-8"))
+
+    @app.get("/api/sessions")
+    def list_sessions() -> dict[str, Any]:
+        if not sessions_dir.is_dir():
+            return {"sessions": []}
+        summaries: list[dict[str, Any]] = []
+        for path in sessions_dir.glob("*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(data, dict):
+                summaries.append(_session_summary(data))
+        summaries.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
+        return {"sessions": summaries}
+
+    @app.get("/api/sessions/{session_id}")
+    def get_session(session_id: str) -> dict[str, Any]:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        session_path = sessions_dir / f"{session_id}.json"
+        if not session_path.is_file():
+            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+        return json.loads(session_path.read_text(encoding="utf-8"))
+
+    @app.put("/api/sessions/{session_id}")
+    def upsert_session(session_id: str, request: SessionUpsertRequest) -> dict[str, Any]:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        session_path = sessions_dir / f"{session_id}.json"
+        now = datetime.now(timezone.utc).isoformat()
+        created_at = now
+        if session_path.is_file():
+            try:
+                existing = json.loads(session_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and existing.get("created_at"):
+                    created_at = str(existing["created_at"])
+            except (OSError, json.JSONDecodeError):
+                pass
+        title = request.title.strip()[:80] or "新对话"
+        record = {
+            "id": session_id,
+            "title": title,
+            "created_at": created_at,
+            "updated_at": now,
+            "model": request.model,
+            "turns": request.turns,
+            "is_replay": request.is_replay,
+        }
+        session_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return record
+
+    @app.patch("/api/sessions/{session_id}")
+    def rename_session(session_id: str, request: SessionRenameRequest) -> dict[str, Any]:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        session_path = sessions_dir / f"{session_id}.json"
+        if not session_path.is_file():
+            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+        title = request.title.strip()[:80]
+        if not title:
+            raise HTTPException(status_code=400, detail="会话标题不能为空。")
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+        data["title"] = title
+        data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return _session_summary(data)
+
+    @app.delete("/api/sessions/{session_id}")
+    def delete_session(session_id: str) -> dict[str, Any]:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        session_path = sessions_dir / f"{session_id}.json"
+        if not session_path.is_file():
+            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+        session_path.unlink()
+        return {"status": "deleted", "id": session_id}
 
     @app.post("/api/chat/stream")
     async def chat_stream(request: ChatStreamRequest):

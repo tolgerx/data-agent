@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { ChatThread } from "./components/ChatThread";
 import { Header } from "./components/Header";
 import { ReplayDialog } from "./components/ReplayDialog";
+import { Sidebar } from "./components/Sidebar";
 import type {
   AgentStepRecord,
   AgentTrace,
@@ -11,6 +12,8 @@ import type {
   ModelInfo,
   ReplayCaseMeta,
   RetrievalEvidence,
+  SessionDetail,
+  SessionSummary,
   SubagentRun,
 } from "./types";
 
@@ -26,12 +29,22 @@ function getEffectiveScheme(): "light" | "dark" {
   return "light";
 }
 
+function makeTitleFromQuestion(text: string): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  return clean.length > 32 ? `${clean.slice(0, 32)}…` : clean || "新对话";
+}
+
 export default function App() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState("deepseek-flash");
   const [replayCases, setReplayCases] = useState<ReplayCaseMeta[]>([]);
   const [replayOpen, setReplayOpen] = useState(false);
 
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
@@ -60,6 +73,15 @@ export default function App() {
     setTheme(target);
   };
 
+  const refreshSessions = useCallback(async () => {
+    try {
+      const res = await fetch("/api/sessions");
+      if (!res.ok) return;
+      const data: { sessions: SessionSummary[] } = await res.json();
+      setSessions(data.sessions ?? []);
+    } catch {}
+  }, []);
+
   useEffect(() => {
     fetch("/api/health")
       .then((res) => res.json())
@@ -73,11 +95,78 @@ export default function App() {
       .then((res) => res.json())
       .then((data: { cases: ReplayCaseMeta[] }) => setReplayCases(data.cases))
       .catch(() => {});
-  }, []);
+
+    refreshSessions();
+  }, [refreshSessions]);
+
+  const persistSession = useCallback(
+    async (sessionId: string, title: string, nextTurns: ChatTurn[], model: string) => {
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            model,
+            turns: nextTurns,
+            is_replay: false,
+          }),
+        });
+        if (res.ok) {
+          await refreshSessions();
+        }
+      } catch {}
+    },
+    [refreshSessions]
+  );
 
   const handleNewChat = () => {
     if (isStreaming) return;
+    setActiveSessionId(null);
     setTurns([]);
+  };
+
+  const handleSelectSession = async (sessionId: string) => {
+    if (isStreaming) return;
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      if (!res.ok) return;
+      const detail: SessionDetail = await res.json();
+      setActiveSessionId(detail.id);
+      setTurns(detail.turns ?? []);
+      if (detail.model && models.some((m) => m.id === detail.model && m.available)) {
+        setSelectedModel(detail.model);
+      }
+    } catch {}
+  };
+
+  const handleRenameSession = async (sessionId: string, title: string) => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (res.ok) {
+        await refreshSessions();
+      }
+    } catch {}
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    if (isStreaming) return;
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        if (activeSessionId === sessionId) {
+          setActiveSessionId(null);
+          setTurns([]);
+        }
+        await refreshSessions();
+      }
+    } catch {}
   };
 
   const handleSelectReplay = async (caseId: string) => {
@@ -100,11 +189,19 @@ export default function App() {
       steps: trace.steps ?? [],
       trace,
     };
+    setActiveSessionId(null);
     setTurns([userTurn, assistantTurn]);
   };
 
   const handleSend = async (text: string) => {
     if (isStreaming) return;
+
+    const existingSession = sessions.find((s) => s.id === activeSessionId);
+    const targetSessionId = activeSessionId ?? `sess_${Date.now()}`;
+    const targetTitle = existingSession
+      ? existingSession.title
+      : makeTitleFromQuestion(turns.find((t) => t.role === "user")?.content ?? text);
+
     const history = turns
       .filter((t) => t.content.trim())
       .map((t) => ({ role: t.role, content: t.content }));
@@ -116,7 +213,7 @@ export default function App() {
       steps: [],
     };
     const assistantId = `a-${Date.now()}`;
-    const assistantTurn: ChatTurn = {
+    let latestAssistant: ChatTurn = {
       id: assistantId,
       role: "assistant",
       content: "",
@@ -126,7 +223,9 @@ export default function App() {
       liveSubagents: [],
     };
 
-    setTurns((prev) => [...prev, userTurn, assistantTurn]);
+    const baseTurns = [...turns, userTurn];
+    setActiveSessionId(targetSessionId);
+    setTurns([...baseTurns, latestAssistant]);
     setIsStreaming(true);
 
     try {
@@ -146,9 +245,8 @@ export default function App() {
           const err = await response.json();
           detail = err.detail ?? detail;
         } catch {}
-        setTurns((prev) =>
-          prev.map((t) => (t.id === assistantId ? { ...t, status: "failed", content: detail } : t))
-        );
+        latestAssistant = { ...latestAssistant, status: "failed", content: detail };
+        setTurns([...baseTurns, latestAssistant]);
         return;
       }
 
@@ -172,79 +270,102 @@ export default function App() {
 
           if (event.type === "retrieval") {
             const ev: RetrievalEvidence = event.evidence;
-            setTurns((prev) =>
-              prev.map((t) => (t.id === assistantId ? { ...t, liveRetrieval: ev } : t))
-            );
+            latestAssistant = { ...latestAssistant, liveRetrieval: ev };
+            setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "step") {
             const stepItem: AgentStepRecord = {
               step: event.step,
               action: event.action,
               decision: event.decision,
             };
-            setTurns((prev) =>
-              prev.map((t) => (t.id === assistantId ? { ...t, steps: [...t.steps, stepItem] } : t))
-            );
+            latestAssistant = {
+              ...latestAssistant,
+              steps: [...latestAssistant.steps, stepItem],
+            };
+            setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "subagent") {
             const subRun: SubagentRun = event.subagent_run;
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === assistantId
-                  ? { ...t, liveSubagents: [...(t.liveSubagents ?? []), subRun] }
-                  : t
-              )
-            );
+            latestAssistant = {
+              ...latestAssistant,
+              liveSubagents: [...(latestAssistant.liveSubagents ?? []), subRun],
+            };
+            setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "done") {
             const trace: AgentTrace = event.trace;
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === assistantId
-                  ? {
-                      ...t,
-                      content: trace.message,
-                      status: trace.status,
-                      steps: trace.steps,
-                      trace,
-                    }
-                  : t
-              )
-            );
+            latestAssistant = {
+              ...latestAssistant,
+              content: trace.message,
+              status: trace.status,
+              steps: trace.steps,
+              trace,
+            };
+            setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "error") {
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === assistantId
-                  ? { ...t, status: "failed", content: event.message ?? "请求失败" }
-                  : t
-              )
-            );
+            latestAssistant = {
+              ...latestAssistant,
+              status: "failed",
+              content: event.message ?? "请求失败",
+            };
+            setTurns([...baseTurns, latestAssistant]);
           }
         }
       }
     } catch {
-      setTurns((prev) =>
-        prev.map((t) =>
-          t.id === assistantId ? { ...t, status: "failed", content: "网络或服务连接异常" } : t
-        )
-      );
+      latestAssistant = {
+        ...latestAssistant,
+        status: "failed",
+        content: "网络或服务连接异常",
+      };
+      setTurns([...baseTurns, latestAssistant]);
     } finally {
       setIsStreaming(false);
+      await persistSession(targetSessionId, targetTitle, [...baseTurns, latestAssistant], selectedModel);
     }
   };
 
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const isReplayView = turns.some((t) => t.isReplay);
+  const activeTitle = activeSession?.title ?? (turns[0]?.content ? makeTitleFromQuestion(turns[0].content) : null);
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen flex-col overflow-hidden">
-        <Header
-          models={models}
-          selectedModel={selectedModel}
-          onSelectModel={setSelectedModel}
+      <div className="flex h-screen overflow-hidden" style={{ background: "var(--bg)" }}>
+        <Sidebar
+          open={sidebarOpen}
+          onCollapse={() => setSidebarOpen(false)}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelectSession={handleSelectSession}
           onNewChat={handleNewChat}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
           onOpenReplay={() => setReplayOpen(true)}
           replayCount={replayCases.filter((c) => c.has_trace).length}
           theme={theme}
           onToggleTheme={toggleTheme}
+          disabled={isStreaming}
         />
 
-        <ChatThread turns={turns} isStreaming={isStreaming} onSend={handleSend} />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <Header
+            sidebarOpen={sidebarOpen}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onNewChat={handleNewChat}
+            onOpenReplay={() => setReplayOpen(true)}
+            replayCount={replayCases.filter((c) => c.has_trace).length}
+            activeTitle={activeTitle}
+            isReplayView={isReplayView}
+          />
+
+          <ChatThread
+            turns={turns}
+            isStreaming={isStreaming}
+            onSend={handleSend}
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+          />
+        </div>
 
         <ReplayDialog
           open={replayOpen}

@@ -4,28 +4,34 @@
   color-scheme: light dark;
   interpolate-size: allow-keywords;
 
-  --bg: light-dark(#ffffff, #111215);
-  --surface: light-dark(#f7f7f8, #18191e);
-  --surface-elevated: light-dark(#ffffff, #1e2027);
-  --surface-muted: light-dark(#f1f2f5, #272932);
-  --bubble-user: light-dark(#f3f4f6, #272932);
-  --border: light-dark(#e5e7eb, #2c2e38);
-  --border-strong: light-dark(#d1d5db, #3c404e);
-  --text: light-dark(#18181b, #f3f4f6);
-  --text-muted: light-dark(#6b7280, #9ca3af);
-  --ink-btn: light-dark(#18181b, #f3f4f6);
-  --ink-btn-text: light-dark(#ffffff, #111215);
+  --bg: light-dark(#faf9f5, #17171a);
+  --sidebar-bg: light-dark(#f2f0e8, #121215);
+  --sidebar-hover: light-dark(#e9e6dc, #1d1e23);
+  --sidebar-active: light-dark(#e4e0d4, #25262d);
+  --surface: light-dark(#f5f3ec, #1d1e23);
+  --surface-elevated: light-dark(#ffffff, #212228);
+  --surface-muted: light-dark(#eeece4, #292a32);
+  --bubble-user: light-dark(#ece9df, #282931);
+  --border: light-dark(#e5e1d6, #2e303a);
+  --border-strong: light-dark(#d4cec0, #3e414f);
+  --text: light-dark(#1f1e1c, #f3f2ee);
+  --text-muted: light-dark(#6c685f, #9e9b93);
 
-  --accent: light-dark(#2563eb, #60a5fa);
-  --accent-soft: light-dark(#eff6ff, #172554);
-  --ok: light-dark(#15803d, #4ade80);
-  --ok-soft: light-dark(#f0fdf4, #052e16);
+  --brand: light-dark(#c96442, #e07d5a);
+  --brand-soft: light-dark(#fdf2ee, #311d16);
+  --accent: light-dark(#3b6cf6, #6b93ff);
+  --accent-soft: light-dark(#eef3ff, #1a2442);
+  --chart-2: light-dark(#0ea58a, #2dd4bf);
+  --ok: light-dark(#157a4c, #4ade80);
+  --ok-soft: light-dark(#ecfaf3, #092a1c);
   --warn: light-dark(#b45309, #fbbf24);
-  --warn-soft: light-dark(#fffbeb, #451a03);
+  --warn-soft: light-dark(#fef7e6, #35230a);
   --danger: light-dark(#b91c1c, #f87171);
-  --danger-soft: light-dark(#fef2f2, #450a0a);
+  --danger-soft: light-dark(#fef2f2, #381313);
 
-  --scrollbar-thumb: light-dark(#d4d4d8, #3f3f46);
+  --shadow-sm: light-dark(rgba(24, 22, 18, 0.05), rgba(0, 0, 0, 0.35));
+  --shadow-lg: light-dark(rgba(24, 22, 18, 0.11), rgba(0, 0, 0, 0.55));
+  --scrollbar-thumb: light-dark(#d2cdc0, #3d3f4a);
   --scrollbar-track: transparent;
 }
 
@@ -46,6 +52,14 @@ body,
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.card-elevated {
+  box-shadow: 0 1px 2px var(--shadow-sm), 0 10px 28px -14px var(--shadow-lg);
+}
+
+.composer-elevated {
+  box-shadow: 0 2px 6px var(--shadow-sm), 0 14px 32px -16px var(--shadow-lg);
 }
 
 .scroller {
@@ -141,7 +155,7 @@ body,
 /* Assistant prose markdown typography */
 .prose-chat {
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.78;
   color: var(--text);
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, Check, Copy, ShieldAlert, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { ChatTurn } from "../types";
+import type { ChatTurn, ModelInfo } from "../types";
 import { Composer } from "./Composer";
 import { InlineArtifactCard } from "./InlineArtifactCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -50,9 +50,19 @@ interface ChatThreadProps {
   turns: ChatTurn[];
   isStreaming: boolean;
   onSend: (text: string) => void;
+  models: ModelInfo[];
+  selectedModel: string;
+  onSelectModel: (id: string) => void;
 }
 
-export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
+export function ChatThread({
+  turns,
+  isStreaming,
+  onSend,
+  models,
+  selectedModel,
+  onSelectModel,
+}: ChatThreadProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -82,18 +92,34 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
 
   if (turns.length === 0) {
     return (
-      <main className="flex min-h-0 flex-1 items-center justify-center px-4 pb-12">
+      <main className="flex min-h-0 flex-1 items-center justify-center px-4 pb-10">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, ease: "easeOut" }}
+          transition={{ duration: 0.26, ease: "easeOut" }}
           className="w-full max-w-3xl space-y-6"
         >
-          <h1 className="text-center text-2xl font-semibold tracking-tight sm:text-[28px]">
-            今天想分析什么数据？
-          </h1>
+          <div className="flex flex-col items-center gap-3">
+            <span
+              className="inline-flex h-10 w-10 items-center justify-center rounded-2xl"
+              style={{ background: "var(--brand-soft)", color: "var(--brand)" }}
+            >
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <h1 className="text-center text-2xl font-semibold tracking-tight sm:text-[28px]">
+              今天想分析什么数据？
+            </h1>
+          </div>
 
-          <Composer onSend={onSend} isStreaming={isStreaming} autoFocus />
+          <Composer
+            onSend={onSend}
+            isStreaming={isStreaming}
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={onSelectModel}
+            autoFocus
+            menuDirection="down"
+          />
 
           <div className="grid gap-2.5 sm:grid-cols-2">
             {STARTER_PROMPTS.map((prompt, idx) => (
@@ -103,12 +129,12 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22, delay: 0.04 * idx, ease: "easeOut" }}
-                whileHover={{ y: -1 }}
+                whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.99 }}
                 onClick={() => onSend(prompt)}
-                className="rounded-2xl border px-4 py-3 text-left text-[13px] font-medium leading-relaxed transition-colors hover:opacity-85"
+                className="rounded-2xl border px-4 py-3.5 text-left text-[13px] font-medium leading-relaxed transition-colors hover:border-[var(--border-strong)]"
                 style={{
-                  background: "var(--surface)",
+                  background: "var(--surface-elevated)",
                   borderColor: "var(--border)",
                   color: "var(--text)",
                 }}
@@ -129,7 +155,7 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
         onScroll={handleScroll}
         className="scroller flex-1 overflow-y-auto px-4 sm:px-6"
       >
-        <div className="mx-auto max-w-3xl space-y-8 pb-40 pt-6">
+        <div className="mx-auto max-w-3xl space-y-8 pb-44 pt-5">
           {turns.map((turn, idx) => {
             if (turn.role === "user") {
               return (
@@ -166,11 +192,10 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
                 className="flex items-start gap-3.5"
               >
                 <div
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
                   style={{
-                    background: isReject ? "var(--danger-soft)" : "var(--surface)",
-                    borderColor: isReject ? "var(--danger)" : "var(--border)",
-                    color: isReject ? "var(--danger)" : "var(--text)",
+                    background: isReject ? "var(--danger-soft)" : "var(--brand-soft)",
+                    color: isReject ? "var(--danger)" : "var(--brand)",
                   }}
                 >
                   {isReject ? <ShieldAlert className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
@@ -202,11 +227,7 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
 
                   {turn.content && (
                     <div
-                      className={
-                        isReject
-                          ? "rounded-2xl border px-4 py-3"
-                          : ""
-                      }
+                      className={isReject ? "rounded-2xl border px-4 py-3" : ""}
                       style={
                         isReject
                           ? { background: "var(--danger-soft)", borderColor: "var(--danger)" }
@@ -253,7 +274,10 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
                   />
 
                   {turn.status !== "streaming" && turn.content && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                    <div
+                      className="mt-2.5 flex flex-wrap items-center gap-2 text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       <CopyAnswerButton content={turn.content} />
                       {turn.trace?.model && <span>· {turn.trace.model}</span>}
                       {turn.trace?.elapsed_ms ? (
@@ -281,7 +305,7 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
             exit={{ opacity: 0, scale: 0.85 }}
             transition={{ duration: 0.15 }}
             onClick={scrollToBottom}
-            className="absolute bottom-24 left-1/2 z-20 -translate-x-1/2 rounded-full border p-2 shadow-md transition-opacity hover:opacity-90"
+            className="card-elevated absolute bottom-28 left-1/2 z-20 -translate-x-1/2 rounded-full border p-2 transition-opacity hover:opacity-90"
             style={{
               background: "var(--surface-elevated)",
               borderColor: "var(--border)",
@@ -296,11 +320,18 @@ export function ChatThread({ turns, isStreaming, onSend }: ChatThreadProps) {
       <div
         className="pointer-events-none sticky bottom-0 z-20 px-4 pb-5 pt-6 sm:px-6"
         style={{
-          background: "linear-gradient(to top, var(--bg) 68%, transparent)",
+          background: "linear-gradient(to top, var(--bg) 72%, transparent)",
         }}
       >
         <div className="pointer-events-auto mx-auto max-w-3xl">
-          <Composer onSend={onSend} isStreaming={isStreaming} />
+          <Composer
+            onSend={onSend}
+            isStreaming={isStreaming}
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={onSelectModel}
+            menuDirection="up"
+          />
         </div>
       </div>
     </main>
