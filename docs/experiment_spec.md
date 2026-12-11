@@ -23,7 +23,7 @@
 
 - **等预算复核对照（Equal-Budget Control）**：在语义诊断实际触发的同一批 `C` 首次 SQL 子集上，各追加 **1 次**模型调用，对比“通用复核提示（不指出具体口径错误）”与“具体语义诊断反馈”，区分“多调用一次模型”与“诊断信息本身”的贡献。
 - **单因素消融**：在 `C` 上分别单独移除指标口径（`C - metrics`）与值域映射（`C - value_mappings`），在相同适用子集上对比首次生成准确率与逐题变化。
-- **修正前置试点（主对照与模型分档）**：`dev` 集前置实测已完成跨两大家族的三模型对照，包括同厂商跨版本组合 **DeepSeek**（`deepseek-flash` 即 `DeepSeek-V4.1-Flash-1017` 与 `deepseek-v4-pro` V4.0）以及轻量跨家族基线 **Gemini 3.5 Flash-Lite**（`gemini-3.5-flash-lite` Free Tier，省略 `temperature` 并设 `reasoning_effort="low"`）。其中 `Gemini 3.5 Flash-Lite` 在主组 `C` 上自然出现跨表扇出等语义与执行错例，直接验证了 `C+_sem` 相对 `C+_exec` 与等预算复核的真实修复收益（`gemini-4-hydrogen` Free Tier 仅 20 RPD、`gemini-4-neon` 需 Paid Tier，均未纳入批量 `dev` 评测）。后续阶段冻结同一批首次输出运行 `C+_exec`、`C+_sem` 和等预算复核，每档模型各自报告组内配对结果。
+- **修正前置试点（主对照与模型分档）**：`dev` 集前置实测已完成跨两大家族、严格单调分档的三模型对照：**弱档** `Gemini 3.5 Flash-Lite`（`gemini-3.5-flash-lite` Free Tier，省略 `temperature` 并设 `reasoning_effort="low"`）、**中档** `DeepSeek V4-Pro`（`deepseek-v4-pro`，V4.0）与**强档** `DeepSeek V4.1-Flash`（`deepseek-flash`，已升级至 `DeepSeek-V4.1-Flash-1017`）。其中弱档 `Gemini 3.5 Flash-Lite` 在主组 `C` 上自然出现跨表扇出等语义与执行错例，直接验证了 `C+_sem` 相对 `C+_exec` 与等预算复核的真实修复收益（`gemini-4-hydrogen` Free Tier 仅 20 RPD、`gemini-4-neon` 需 Paid Tier，均未纳入批量 `dev` 评测）。后续阶段冻结同一批首次输出运行 `C+_exec`、`C+_sem` 和等预算复核，每档模型各自报告组内配对结果。
 
 ## 3. 评测指标与结果核算
 

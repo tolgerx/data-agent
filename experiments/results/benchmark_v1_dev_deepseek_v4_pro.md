@@ -47,7 +47,7 @@
 
 ### 跨模型核心发现
 
-1. **业务语义接地决定准确率上限，并体现跨版本鲁棒性**：注——按 DeepSeek 现行接口文档，`deepseek-flash` 已升级为较新的 `DeepSeek-V4.1-Flash-1017`，而 `deepseek-v4-pro` 为 V4.0，两者存在小版本代差，因此此处作为同厂商跨版本鲁棒性验证，不作为同代参数规模对照（跨家族轻量模型与强/轻对比见 [benchmark_v1_dev_gemini_35_flash_lite.md](benchmark_v1_dev_gemini_35_flash_lite.md)）。即使面对参数更强的 `deepseek-v4-pro`，在无业务语义的 `A` / `B` 组上仍分别仅获 44.4% / 33.3%，接入完整语义层后跃升至 83.3%（未受截断的 30 题业务口径全对），验证了企业问数瓶颈在于**业务口径接地而非单模型规模**。
+1. **业务语义接地决定准确率上限，并体现跨版本鲁棒性**：注——按现行接口与版本实况，三模型形成单调递增的三档序列（**弱档：`Gemini 3.5 Flash-Lite` < 中档：`DeepSeek V4-Pro`（V4.0） < 强档：`DeepSeek V4.1-Flash`（`V4.1-1017`）**）。`deepseek-v4-pro`（V4.0）与已升级的 `deepseek-flash`（`V4.1-1017`）存在小版本代差，此处作为同厂商跨版本鲁棒性验证，不作为同代参数规模对照（三档跨家族完整对比见 [benchmark_v1_dev_gemini_35_flash_lite.md](benchmark_v1_dev_gemini_35_flash_lite.md)）。作为中档模型，`deepseek-v4-pro` 在无业务语义的 `A` / `B` 组上分别仅获 44.4% / 33.3%，接入完整语义层后跃升至 83.3%（未受截断的 30 题业务口径全对），验证了企业问数瓶颈在于**业务口径接地而非单模型规模**。
 2. **两档模型暴露出互补且一致的语义错因**：
    - **客户标识误用**（`A` / `B` 独有高频陷阱）：`deepseek-v4-pro` 在 `A` / `B` 组对所有 6 道客户数题（`olist_dev_001/002/003/025/026/027`）均误用订单级 `customer_id` 代替 `customer_unique_id`，导致复购客户数全部算成 `0`。接入 `C`（或包含字段语义说明的 `C_no_metrics`）后该错误全部消失。
    - **双侧 `1:N` 扇出翻倍**（`A` / `B`）：`deepseek-v4-pro` 在 `olist_dev_017/018/019/021` 直接同层 `JOIN order_items ... JOIN order_payments` 求和，造成金额重复放大。
