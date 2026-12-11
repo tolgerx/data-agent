@@ -124,6 +124,55 @@ table th {
   }
 }
 
+/* Custom BrandMark: D · 六叶光圈 */
+@keyframes brand-iris-turn {
+  0%,
+  42% {
+    transform: rotate(0deg);
+  }
+  78%,
+  100% {
+    transform: rotate(60deg);
+  }
+}
+
+@keyframes brand-blade-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-mark--interactive .brand-mark-ring {
+    transform-box: view-box;
+    transform-origin: 12px 12px;
+    transition: transform 0.58s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .brand-mark--interactive:hover .brand-mark-ring,
+  .group:hover .brand-mark--interactive .brand-mark-ring {
+    transform: rotate(60deg) scale(1.04);
+  }
+
+  .brand-mark--thinking .brand-mark-ring {
+    transform-box: view-box;
+    transform-origin: 12px 12px;
+    animation: brand-iris-turn 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .brand-mark--thinking .brand-mark-blade-even {
+    animation: brand-blade-pulse 2.6s ease-in-out infinite;
+  }
+
+  .brand-mark--thinking .brand-mark-blade-odd {
+    animation: brand-blade-pulse 2.6s ease-in-out 0.35s infinite;
+  }
+}
+
 .thinking-shimmer {
   color: var(--text-muted);
 }

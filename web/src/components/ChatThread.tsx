@@ -7,11 +7,11 @@ import {
   Copy,
   Scale,
   ShieldAlert,
-  Sparkles,
   TrendingUp,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ChatTurn, ModelInfo } from "../types";
+import { BrandMark } from "./BrandMark";
 import { Composer } from "./Composer";
 import { InlineArtifactCard } from "./InlineArtifactCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -122,12 +122,9 @@ export function ChatThread({
           className="w-full max-w-3xl space-y-6"
         >
           <div className="flex flex-col items-center gap-3">
-            <span
-              className="inline-flex h-10 w-10 items-center justify-center rounded-2xl"
-              style={{ background: "var(--brand-soft)", color: "var(--brand)" }}
-            >
-              <Sparkles className="h-5 w-5" />
-            </span>
+            <div style={{ color: "var(--text)" }}>
+              <BrandMark size={28} />
+            </div>
             <h1 className="text-center text-[24px] font-normal tracking-tight sm:text-[26px]">
               今天想分析什么数据？
             </h1>
@@ -222,12 +219,17 @@ export function ChatThread({
               >
                 <div
                   className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                  style={{
-                    background: isReject ? "var(--danger-soft)" : "var(--brand-soft)",
-                    color: isReject ? "var(--danger)" : "var(--brand)",
-                  }}
+                  style={
+                    isReject
+                      ? { background: "var(--danger-soft)", color: "var(--danger)" }
+                      : { color: "var(--text)" }
+                  }
                 >
-                  {isReject ? <ShieldAlert className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {isReject ? (
+                    <ShieldAlert className="h-4 w-4" />
+                  ) : (
+                    <BrandMark size={20} thinking={turn.status === "streaming"} />
+                  )}
                 </div>
 
                 <div className="min-w-0 flex-1">

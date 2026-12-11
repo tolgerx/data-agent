@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, Code2, Download, Layers, Sparkles } from "lucide-react";
+import { ChevronDown, Code2, Download, Layers, ShieldCheck } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Area,
@@ -362,7 +362,7 @@ export function InlineArtifactCard({
               className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
               style={{ background: "var(--ok-soft)", color: "var(--ok)" }}
             >
-              <Sparkles className="h-3 w-3" />
+              <ShieldCheck className="h-3 w-3" />
               <span>C+_sem 自动纠错</span>
             </span>
           ) : (

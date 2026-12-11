@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, ChevronRight, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronRight, ShieldCheck } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ChatTurn } from "../types";
 
@@ -80,7 +80,7 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
             </>
           ) : repairCount > 0 ? (
             <>
-              <Sparkles className="h-3.5 w-3.5" />
+              <ShieldCheck className="h-3.5 w-3.5" />
               <span>{summaryText}</span>
             </>
           ) : (

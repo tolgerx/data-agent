@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { SessionSummary } from "../types";
+import { BrandMark } from "./BrandMark";
 
 interface SidebarProps {
   open: boolean;
@@ -102,7 +103,10 @@ function SidebarContent({
       }}
     >
       <div className="flex h-12 shrink-0 items-center justify-between px-4">
-        <span className="text-[17px] font-medium tracking-tight">DataAgent</span>
+        <div className="group inline-flex cursor-default select-none items-center gap-2">
+          <BrandMark size={22} />
+          <span className="text-[17px] font-medium tracking-tight">DataAgent</span>
+        </div>
 
         <button
           type="button"
