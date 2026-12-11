@@ -1,42 +1,50 @@
-# Oracle Cloud ARM64 VPS Docker Compose 部署指南
+# Oracle Cloud ARM64 VPS 自动 HTTPS 部署指南
 
-适用环境：Oracle Cloud 大阪区域 `VM.Standard.A1.Flex`（`linux/arm64`，2C12G，Ubuntu 24.04，已安装 Docker 与 Docker Compose，OCI 安全列表已放行 `22 / 443 / 8443`，无自定义域名）。
+适用环境：
+- **VPS**：Oracle Cloud 大阪区域 `VM.Standard.A1.Flex`（`linux/arm64`，2C12G，Ubuntu 24.04，已安装 Docker 与 Docker Compose，本地 SSH 别名 `osaka-arm`）
+- **域名与网络**：`olgerx.dev`（`.dev` 强制 HTTPS），A 记录已指向 `161.33.14.92`，OCI 安全列表放行 TCP `22 / 80 / 443`（不再对外暴露 `8443`，可在 OCI 安全列表中移除）
+
+---
+
+## 架构与 SSE 流式配置说明
+
+- **自动 HTTPS 反代**：`docker-compose.yml` 内置 `caddy:2-alpine`（原生支持 `linux/arm64`），仅对外映射 `80:80` 与 `443:443`，`dataagent` 服务通过 `expose: ["8765"]` 仅在 Docker 内网监听，不再裸露宿主机端口。
+- **TLS 证书持久化**：`caddy_data` 与 `caddy_config` 使用 Docker 命名卷持久化，容器重建不会丢失已签发证书或触发 Let's Encrypt 限流。
+- **SSE 不缓冲保障**：`deploy/Caddyfile` 单独匹配 `/api/chat/stream`，配置 `flush_interval -1` 并将 `encode zstd gzip` 限定在非 SSE 的通用 `handle` 块中，确保流式输出逐包实时推送到前端。
 
 ---
 
 ## 1. 在 VPS 拉取代码并准备目录
 
 ```bash
-git clone https://github.com/tolgerx/grad-thesis.git ~/dataagent
-cd ~/dataagent
-mkdir -p data workspace/eval/agent_cases_v1_deepseek_flash workspace/sessions workspace/runs
+ssh osaka-arm "git clone https://github.com/tolgerx/grad-thesis.git ~/dataagent && mkdir -p ~/dataagent/data ~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash ~/dataagent/workspace/sessions ~/dataagent/workspace/runs"
 ```
 
 ---
 
 ## 2. 从本地电脑上传未入库的运行时文件
 
-本地 `.env`、100.7 MB SQLite 数据库及离线回放轨迹不随 Git 同步，请在本机 PowerShell 执行一次上传：
+本地 `.env`、100.7 MB SQLite 数据库及离线回放轨迹不随 Git 同步，在本机 PowerShell 使用 SSH 别名 `osaka-arm` 上传：
 
 ```powershell
-# 1. 上传 SQLite 业务库与密钥配置（将 <VPS_IP> 替换为实际公网 IP）
-scp D:\grad-thesis\data\olist.sqlite ubuntu@<VPS_IP>:~/dataagent/data/olist.sqlite
-scp D:\grad-thesis\.env ubuntu@<VPS_IP>:~/dataagent/.env
+# 1. 上传 SQLite 业务库与密钥配置
+scp D:\grad-thesis\data\olist.sqlite osaka-arm:~/dataagent/data/olist.sqlite
+scp D:\grad-thesis\.env osaka-arm:~/dataagent/.env
 
 # 2. （可选）上传 10 个离线回放案例，保留侧栏「离线回放」演示效果
-scp D:\grad-thesis\workspace\eval\agent_cases_v1_deepseek_flash\*.trace.json ubuntu@<VPS_IP>:~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash/
+scp D:\grad-thesis\workspace\eval\agent_cases_v1_deepseek_flash\*.trace.json osaka-arm:~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash/
 ```
 
 ---
 
-## 3. 配置公网访问口令与限流（`.env`）
+## 3. 配置公网访问口令、限流与域名（`.env`）
 
-在 VPS 编辑 `~/dataagent/.env`，建议追加以下配置防止公网扫描刷 API 额度：
+在 VPS 编辑 `~/dataagent/.env`，追加以下配置防止公网扫描刷 API 额度并指定 Caddy 域名：
 
 ```ini
 DEMO_ACCESS_CODE=换成一个你自己的口令
 RATE_LIMIT_RPM=20
-APP_PORT=8443
+DOMAIN=olgerx.dev
 TZ=Asia/Shanghai
 ```
 
@@ -44,40 +52,25 @@ TZ=Asia/Shanghai
 
 ---
 
-## 4. 启动服务（原生 ARM64 多阶段构建）
+## 4. 校验 DNS / 端口并启动服务
+
+先确认域名解析已生效且宿主机 80/443 未被占用，再构建并启动容器：
 
 ```bash
-cd ~/dataagent
-docker compose up -d --build
-docker compose logs -f dataagent
+ssh osaka-arm "getent ahosts olgerx.dev && sudo ss -tlnp | grep -E ':80|:443' || true"
+ssh osaka-arm "cd ~/dataagent && docker compose up -d --build && docker compose logs -f caddy"
 ```
 
-出现 `Uvicorn running on http://0.0.0.0:8765` 后，即可直接访问：
+看到 Caddy 日志提示证书签发成功（`certificate obtained successfully`）后，按 `Ctrl+C` 退出日志，即可直接通过浏览器访问：
 
-- `http://<VPS_IP>:8443`（无需额外开端口，直接复用已放行的 `8443`）
+- `https://olgerx.dev`
 
 ---
 
 ## 5. 以后每次敏捷更新（一行命令）
 
-代码推送到 GitHub `main` 后，数据（`data/`、`workspace/`）与 `.env` 均通过挂载卷持久保留，在 VPS 执行：
+本地推送到 GitHub `main` 后，数据卷（`data/`、`workspace/`、`caddy_data`）与 `.env` 均保留不变，在本机一行命令即可完成线上热更新：
 
 ```bash
-cd ~/dataagent && bash deploy/update.sh
-```
-
-全程只重编发生变动的代码与前端静态包，历史会话与数据库不受影响。
-
----
-
-## 6. （可选）无域名启用 `443` HTTPS
-
-若答辩或分享给导师需要 `https://` 且不买域名，可在同一台机器借助 `sslip.io` + Caddy 反代 `443` 端口（把 `docker-compose.yml` 中的端口改为仅监听本机 `127.0.0.1:8765:8765`，或保留 `8443` 并在宿主机运行 Caddy）：
-
-```caddyfile
-<将IP的点换成横杠，如 1-2-3-4>.sslip.io {
-    reverse_proxy 127.0.0.1:8765 {
-        flush_interval -1
-    }
-}
+ssh osaka-arm "cd ~/dataagent && bash deploy/update.sh"
 ```

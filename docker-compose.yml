@@ -4,8 +4,8 @@ services:
     container_name: dataagent
     restart: unless-stopped
     init: true
-    ports:
-      - "${APP_PORT:-8443}:8765"
+    expose:
+      - "8765"
     environment:
       - TZ=${TZ:-Asia/Shanghai}
     volumes:
@@ -24,3 +24,24 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: dataagent-caddy
+    restart: unless-stopped
+    depends_on:
+      - dataagent
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:-olgerx.dev}
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
