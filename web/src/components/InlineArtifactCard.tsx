@@ -36,10 +36,8 @@ interface InlineArtifactCardProps {
 
 function SemanticsTimeline({
   retrieval,
-  compressionPct,
 }: {
   retrieval: RetrievalEvidence;
-  compressionPct: number;
 }) {
   return (
     <div
@@ -102,21 +100,6 @@ function SemanticsTimeline({
         </div>
       )}
 
-      <div className="flex items-center gap-2.5">
-        <span className="data-number">上下文裁剪率 {compressionPct}%</span>
-        <div
-          className="h-1 w-20 overflow-hidden rounded-full"
-          style={{ background: "var(--pill-bg)" }}
-        >
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: `${compressionPct}%` }}
-            transition={{ duration: 0.35, ease: "easeOut" }}
-            className="h-full rounded-full"
-            style={{ background: "var(--accent)" }}
-          />
-        </div>
-      </div>
     </div>
   );
 }
@@ -170,13 +153,6 @@ export function InlineArtifactCard({
   if (subruns.length === 0) {
     return null;
   }
-
-  const compressionPct = retrieval
-    ? Math.min(
-        100,
-        Math.round((retrieval.context_chars / Math.max(retrieval.full_context_chars, 1)) * 100)
-      )
-    : 0;
 
   const downloadTrace = () => {
     if (!trace) return;
@@ -543,7 +519,7 @@ export function InlineArtifactCard({
               }}
             >
               <Layers className="h-3.5 w-3.5" />
-              <span>语义依据 {compressionPct}%</span>
+              <span>语义依据</span>
             </button>
           )}
 
@@ -666,7 +642,7 @@ export function InlineArtifactCard({
               )}
 
               {activeDrawer === "semantics" && retrieval && (
-                <SemanticsTimeline retrieval={retrieval} compressionPct={compressionPct} />
+                <SemanticsTimeline retrieval={retrieval} />
               )}
             </div>
           </motion.div>

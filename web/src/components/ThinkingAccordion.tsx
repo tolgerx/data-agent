@@ -65,13 +65,6 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
     summaryText = parts.join(" · ");
   }
 
-  const compressionPct = retrieval
-    ? Math.min(
-        100,
-        Math.round((retrieval.context_chars / Math.max(retrieval.full_context_chars, 1)) * 100)
-      )
-    : null;
-
   return (
     <div className="mb-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -201,20 +194,6 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
                 </div>
               )}
 
-              {compressionPct !== null && (
-                <div className="flex items-center gap-2.5">
-                  <span className="data-number">上下文裁剪率 {compressionPct}%</span>
-                  <div
-                    className="h-1 w-20 overflow-hidden rounded-full"
-                    style={{ background: "var(--pill-bg)" }}
-                  >
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${compressionPct}%`, background: "var(--accent)" }}
-                    />
-                  </div>
-                </div>
-              )}
             </div>
           </motion.div>
         )}
