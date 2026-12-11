@@ -104,7 +104,7 @@ ssh -o BatchMode=yes osaka-arm "sed -i 's/^DEMO_ACCESS_CODE=.*/DEMO_ACCESS_CODE=
 Only needed on a clean machine without `~/dataagent`:
 
 ```powershell
-ssh -o BatchMode=yes osaka-arm "git clone https://github.com/tolgerx/grad-thesis.git ~/dataagent && mkdir -p ~/dataagent/data ~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash ~/dataagent/workspace/sessions ~/dataagent/workspace/runs"
+ssh -o BatchMode=yes osaka-arm "git clone https://github.com/tolgerx/data-agent.git ~/dataagent && mkdir -p ~/dataagent/data ~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash ~/dataagent/workspace/sessions ~/dataagent/workspace/runs"
 ```
 
 Then run Step 2 (`scp` + CRLF-safe `.env` append), check DNS and host ports `80/443`, and start the stack:

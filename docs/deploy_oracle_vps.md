@@ -17,7 +17,7 @@
 ## 1. 在 VPS 拉取代码并准备目录
 
 ```powershell
-ssh osaka-arm "git clone https://github.com/tolgerx/grad-thesis.git ~/dataagent && mkdir -p ~/dataagent/data ~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash ~/dataagent/workspace/sessions ~/dataagent/workspace/runs"
+ssh osaka-arm "git clone https://github.com/tolgerx/data-agent.git ~/dataagent && mkdir -p ~/dataagent/data ~/dataagent/workspace/eval/agent_cases_v1_deepseek_flash ~/dataagent/workspace/sessions ~/dataagent/workspace/runs"
 ```
 
 ---
