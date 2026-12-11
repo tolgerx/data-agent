@@ -88,7 +88,7 @@
 
 > 约定：`B` 组只读取从 SQLite 建表语句解析出的等价结构化元数据（`columns`、`table_constraints`、`table_options`）；`C` 组补充业务语义；`C+_sem` 静态诊断器优先读取 `tables[*].grain`、`joins[*].cardinality` 与 `metrics[*].entity_key / required_filters`。
 >
-> *当前代码状态（2026-12-11）*：`src/dataagent/catalog.py`、`eval_context.py` 与 `eval.py` 已完整支持 `A`、`B`、`C` 及单因素消融组 `C_no_metrics`、`C_no_values`（通过 `--groups` 指定）；`src/dataagent/semantic_diagnostics.py` 与 `src/dataagent/eval_repair.py` 已实现基于 `sqlglot` 的静态语义诊断（含 `UNDECIDABLE` 边界判定）及冻结首次 SQL 的 `c_plus_exec`、`c_plus_sem` 与 `equal_budget_recheck` 配对评测。
+> *当前代码与评测状态（2026-12-11）*：`src/dataagent/catalog.py`、`eval_context.py` 与 `eval.py` 已完整支持 `A`、`B`、`C` 及单因素消融组 `C_no_metrics`、`C_no_values`（通过 `--groups` 指定）；`src/dataagent/semantic_diagnostics.py` 与 `src/dataagent/eval_repair.py` 已实现基于 `sqlglot` 的静态语义诊断（含 `UNDECIDABLE` 边界判定）及冻结首次 SQL 的 `c_plus_exec`、`c_plus_sem` 与 `equal_budget_recheck` 配对评测；`benchmark_v1` 正式 `test` 盲测（DeepSeek 强/中档全量 3×、SemanticIndex 72 题、Behavior 16 题及 Gemini 弱档 `run01`）已归档至 `experiments/results/benchmark_v1_test_evaluation.md`（弱档剩余轮次按 500 RPD 日配额跨天补齐热更新）。
 
 ## 5. 题库 JSONL 结构与参考答案隔离规范
 

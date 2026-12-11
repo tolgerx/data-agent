@@ -28,6 +28,6 @@
 
 ## Phase 4：轻量演示、正式全量实验与论文答辩（2027 年春季第 3–16 周）
 
-- **轻量交互式演示界面（已完成）**：基于 FastAPI SSE（`src/dataagent/server.py`、`python -m src.dataagent serve`）与 React + Tailwind + Recharts 左右分栏工作台（`web/`），支持三档模型切换、多轮上下文歧义追问、实时流式展示语义检索命中依据、图表/结果表与 `C+_sem` 只读审计轨迹，并提供 10 个已归档案例离线回放。
-- 冻结最终配置，在 `test` 集上完成 3 次重复实验、单因素消融、边界复核与错误归因整理。
+- **轻量交互式演示界面与线上部署（已完成）**：基于 FastAPI SSE（`src/dataagent/server.py`、`python -m src.dataagent serve`）与 React + Tailwind + Recharts 对话工作台（`web/`），支持三档模型切换、多轮上下文继承与歧义追问、流式展示语义命中时间轴与 `C+_sem` 只读审计轨迹、AI 自动标题及 10 个案例离线回放，并通过 Caddy + Docker Compose 完成 Oracle ARM64 VPS 自动 HTTPS 线上部署（`https://data-agent.olgerx.dev`）。
+- **正式盲测全量实验（主干已完成，弱档跨天热插拔收尾中）**：冻结全部配置后，已完成 `benchmark_v1` `test` 划分（72 可回答 + 16 行为题）离线 `SemanticIndex` 检索评估（100% 表/指标召回）、强/中两档 DeepSeek 全套 `3×5` 重复与行为评测，以及弱档 `Gemini 3.5 Flash-Lite` `run01`，并归档汇总至 `experiments/results/benchmark_v1_test_evaluation.md`（弱档剩余 `run02–run03` 与 `repair-C_no_metrics` 受 500 RPD 日配额限制按 16:05/日跨天补齐后热更新报告）。
 - 完成毕业论文撰写、同行评阅修改、复现说明归档与答辩材料准备。
