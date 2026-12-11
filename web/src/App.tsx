@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArtifactPane } from "./components/ArtifactPane";
-import { ChatPane } from "./components/ChatPane";
+import { MotionConfig } from "motion/react";
+import { ChatThread } from "./components/ChatThread";
 import { Header } from "./components/Header";
 import { ReplayDialog } from "./components/ReplayDialog";
 import type {
@@ -23,7 +23,7 @@ function getEffectiveScheme(): "light" | "dark" {
     const stored = localStorage.getItem("color-scheme");
     if (stored === "light" || stored === "dark") return stored;
   } catch {}
-  return getSystemScheme();
+  return "light";
 }
 
 export default function App() {
@@ -34,7 +34,6 @@ export default function App() {
 
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => getEffectiveScheme());
 
@@ -50,9 +49,9 @@ export default function App() {
     const system = getSystemScheme();
     const meta = document.querySelector('meta[name="color-scheme"]');
     try {
-      if (target === system) {
+      if (target === "light" && system === "light") {
         localStorage.removeItem("color-scheme");
-        if (meta) meta.setAttribute("content", "light dark");
+        if (meta) meta.setAttribute("content", "light");
       } else {
         localStorage.setItem("color-scheme", target);
         if (meta) meta.setAttribute("content", target);
@@ -79,7 +78,6 @@ export default function App() {
   const handleNewChat = () => {
     if (isStreaming) return;
     setTurns([]);
-    setActiveTurnId(null);
   };
 
   const handleSelectReplay = async (caseId: string) => {
@@ -88,13 +86,13 @@ export default function App() {
     if (!res.ok) return;
     const trace: AgentTrace = await res.json();
     const userTurn: ChatTurn = {
-      id: `replay-u-${caseId}`,
+      id: `replay-u-${caseId}-${Date.now()}`,
       role: "user",
       content: trace.question,
       steps: [],
     };
     const assistantTurn: ChatTurn = {
-      id: `replay-a-${caseId}`,
+      id: `replay-a-${caseId}-${Date.now()}`,
       role: "assistant",
       content: trace.message,
       status: trace.status,
@@ -103,7 +101,6 @@ export default function App() {
       trace,
     };
     setTurns([userTurn, assistantTurn]);
-    setActiveTurnId(assistantTurn.id);
   };
 
   const handleSend = async (text: string) => {
@@ -130,7 +127,6 @@ export default function App() {
     };
 
     setTurns((prev) => [...prev, userTurn, assistantTurn]);
-    setActiveTurnId(assistantId);
     setIsStreaming(true);
 
     try {
@@ -225,49 +221,38 @@ export default function App() {
       }
     } catch {
       setTurns((prev) =>
-        prev.map((t) => (t.id === assistantId ? { ...t, status: "failed", content: "网络或服务连接异常" } : t))
+        prev.map((t) =>
+          t.id === assistantId ? { ...t, status: "failed", content: "网络或服务连接异常" } : t
+        )
       );
     } finally {
       setIsStreaming(false);
     }
   };
 
-  const activeTurn = turns.find((t) => t.id === activeTurnId) ?? null;
-
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
-      <Header
-        models={models}
-        selectedModel={selectedModel}
-        onSelectModel={setSelectedModel}
-        onNewChat={handleNewChat}
-        onOpenReplay={() => setReplayOpen(true)}
-        replayCount={replayCases.filter((c) => c.has_trace).length}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
-
-      <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[42%_58%]">
-        <ChatPane
-          turns={turns}
-          isStreaming={isStreaming}
-          activeTurnId={activeTurnId}
-          onSelectTurn={(t) => setActiveTurnId(t.id)}
-          onSend={handleSend}
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-screen flex-col overflow-hidden">
+        <Header
+          models={models}
+          selectedModel={selectedModel}
+          onSelectModel={setSelectedModel}
+          onNewChat={handleNewChat}
+          onOpenReplay={() => setReplayOpen(true)}
+          replayCount={replayCases.filter((c) => c.has_trace).length}
+          theme={theme}
+          onToggleTheme={toggleTheme}
         />
-        <ArtifactPane
-          trace={activeTurn?.trace ?? null}
-          liveRetrieval={activeTurn?.liveRetrieval ?? null}
-          liveSubagents={activeTurn?.liveSubagents ?? []}
-        />
-      </main>
 
-      <ReplayDialog
-        open={replayOpen}
-        cases={replayCases}
-        onClose={() => setReplayOpen(false)}
-        onSelectCase={handleSelectReplay}
-      />
-    </div>
+        <ChatThread turns={turns} isStreaming={isStreaming} onSend={handleSend} />
+
+        <ReplayDialog
+          open={replayOpen}
+          cases={replayCases}
+          onClose={() => setReplayOpen(false)}
+          onSelectCase={handleSelectReplay}
+        />
+      </div>
+    </MotionConfig>
   );
 }

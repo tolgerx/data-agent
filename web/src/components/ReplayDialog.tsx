@@ -61,7 +61,7 @@ export function ReplayDialog({ open, cases, onClose, onSelectCase }: ReplayDialo
       // eslint-disable-next-line react/no-unknown-property
       closedby="any"
       onClose={onClose}
-      className="m-auto w-full max-w-2xl rounded-xl border p-0 shadow-xl"
+      className="replay-dialog m-auto w-full max-w-2xl rounded-2xl border p-0 shadow-2xl"
       style={{
         background: "var(--surface-elevated)",
         borderColor: "var(--border)",
@@ -69,17 +69,17 @@ export function ReplayDialog({ open, cases, onClose, onSelectCase }: ReplayDialo
       }}
     >
       <div
-        className="flex items-center justify-between border-b px-5 py-3.5"
+        className="flex items-center justify-between border-b px-5 py-4"
         style={{ borderColor: "var(--border)" }}
       >
-        <h2 id="replay-dialog-title" className="text-base font-semibold">
+        <h2 id="replay-dialog-title" className="text-[15px] font-semibold">
           离线案例回放
         </h2>
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="关闭"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:opacity-75"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-75"
           style={{ color: "var(--text-muted)" }}
         >
           <X className="h-4 w-4" />
@@ -100,7 +100,7 @@ export function ReplayDialog({ open, cases, onClose, onSelectCase }: ReplayDialo
             style={{ borderColor: "var(--border)" }}
           >
             <span
-              className="mt-0.5 shrink-0 rounded px-2 py-0.5 text-xs font-medium"
+              className="mt-0.5 shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
               style={{
                 background: "var(--surface-muted)",
                 color: "var(--text)",
