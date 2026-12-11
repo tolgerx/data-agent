@@ -12,6 +12,7 @@ export interface HealthResponse {
   models: ModelInfo[];
   default_model: string;
   replay_count: number;
+  auth_required?: boolean;
 }
 
 export interface ValueHit {

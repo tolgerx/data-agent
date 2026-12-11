@@ -255,3 +255,85 @@ class ServerTests(unittest.TestCase):
 
         self.assertEqual(client.post("/api/sessions/..secret/title", json={}).status_code, 400)
         self.assertEqual(client.post("/api/sessions/missing_sess/title", json={}).status_code, 404)
+
+    def test_access_code_auth_client_isolation_and_rate_limit(self):
+        guarded_env = self.root / "guarded.env"
+        guarded_env.write_text(
+            "LLM_BASE_URL=https://api.deepseek.com\n"
+            "LLM_API_KEY=secret-test-key\n"
+            "DEMO_ACCESS_CODE=thesis-secret-2026\n"
+            "RATE_LIMIT_RPM=1\n",
+            encoding="utf-8",
+        )
+
+        def mock_factory(_spec, catalog, semantic_index, executor):
+            decisions = [{"action": "chat", "message": "ok", "follow_ups": []}]
+            return DataAgentOrchestrator(
+                db_path=self.db,
+                catalog=catalog,
+                executor=executor,
+                main_decider=lambda _p: decisions.pop(0),
+                sql_generator=lambda *_a, **_k: {"action": "sql", "sql": "SELECT 1"},
+                semantic_index=semantic_index,
+            )
+
+        app = create_app(
+            self.db,
+            OLIST_CATALOG,
+            env_file=guarded_env,
+            cases_path=self.cases_file,
+            replay_dir=self.replay_dir,
+            static_dir=self.root / "missing_static",
+            runs_dir=self.root / "runs",
+            sessions_dir=self.root / "sessions",
+            orchestrator_factory=mock_factory,
+        )
+        client = TestClient(app)
+
+        health = client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["auth_required"])
+        self.assertNotIn("thesis-secret-2026", health.text)
+
+        self.assertEqual(client.get("/api/auth/verify").status_code, 401)
+        self.assertEqual(client.get("/api/sessions", headers={"X-Access-Code": "wrong"}).status_code, 401)
+
+        auth_headers = {"X-Access-Code": "thesis-secret-2026"}
+        self.assertEqual(client.get("/api/auth/verify", headers=auth_headers).status_code, 200)
+
+        # Client isolation via X-Client-Id
+        self.assertEqual(
+            client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "../escape"}).status_code,
+            400,
+        )
+        client.put(
+            "/api/sessions/sess_a",
+            headers={**auth_headers, "X-Client-Id": "visitor_a"},
+            json={"title": "A 访客对话", "turns": []},
+        )
+        client.put(
+            "/api/sessions/sess_b",
+            headers={**auth_headers, "X-Client-Id": "visitor_b"},
+            json={"title": "B 访客对话", "turns": []},
+        )
+        list_a = client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "visitor_a"}).json()["sessions"]
+        list_b = client.get("/api/sessions", headers={**auth_headers, "X-Client-Id": "visitor_b"}).json()["sessions"]
+        self.assertEqual([s["id"] for s in list_a], ["sess_a"])
+        self.assertEqual([s["id"] for s in list_b], ["sess_b"])
+
+        # Per-IP rate limiting (RATE_LIMIT_RPM=1)
+        with client.stream(
+            "POST",
+            "/api/chat/stream",
+            headers=auth_headers,
+            json={"message": "你好", "model": "deepseek-flash"},
+        ) as ok_stream:
+            self.assertEqual(ok_stream.status_code, 200)
+            ok_stream.read()
+
+        limited = client.post(
+            "/api/chat/stream",
+            headers=auth_headers,
+            json={"message": "再问一句", "model": "deepseek-flash"},
+        )
+        self.assertEqual(limited.status_code, 429)

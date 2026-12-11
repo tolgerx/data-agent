@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   History,
+  LogOut,
   MessageSquare,
   Moon,
   PanelLeftClose,
@@ -27,6 +28,8 @@ interface SidebarProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
   disabled?: boolean;
+  showLogout?: boolean;
+  onLogout?: () => void;
 }
 
 function groupSessionsByDate(sessions: SessionSummary[]): { label: string; items: SessionSummary[] }[] {
@@ -69,6 +72,8 @@ function SidebarContent({
   theme,
   onToggleTheme,
   disabled = false,
+  showLogout = false,
+  onLogout,
 }: Omit<SidebarProps, "open">) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -276,6 +281,19 @@ function SidebarContent({
           {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           <span>{theme === "dark" ? "亮色模式" : "暗色模式"}</span>
         </button>
+
+        {showLogout && onLogout && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onLogout}
+            className="flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>退出访问</span>
+          </button>
+        )}
       </div>
     </div>
   );

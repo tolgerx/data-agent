@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { MotionConfig } from "motion/react";
+import { BrandMark } from "./components/BrandMark";
 import { ChatThread } from "./components/ChatThread";
 import { Header } from "./components/Header";
 import { ReplayDialog } from "./components/ReplayDialog";
@@ -29,6 +30,28 @@ function getEffectiveScheme(): "light" | "dark" {
   return "light";
 }
 
+function getOrCreateClientId(): string {
+  try {
+    const existing = localStorage.getItem("dataagent-client-id");
+    if (existing && /^[A-Za-z0-9_-]{4,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated = `da_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem("dataagent-client-id", generated);
+    return generated;
+  } catch {
+    return `da_${Date.now().toString(36)}`;
+  }
+}
+
+function getStoredAccessCode(): string {
+  try {
+    return localStorage.getItem("dataagent-access-code") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function makeTitleFromQuestion(text: string): string {
   const clean = text.trim().replace(/\s+/g, " ");
   return clean.length > 32 ? `${clean.slice(0, 32)}…` : clean || "新对话";
@@ -39,6 +62,15 @@ export default function App() {
   const [selectedModel, setSelectedModel] = useState("deepseek-flash");
   const [replayCases, setReplayCases] = useState<ReplayCaseMeta[]>([]);
   const [replayOpen, setReplayOpen] = useState(false);
+
+  const [clientId] = useState<string>(() => getOrCreateClientId());
+  const [accessCode, setAccessCode] = useState<string>(() => getStoredAccessCode());
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [authInput, setAuthInput] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 768 : true
@@ -73,38 +105,166 @@ export default function App() {
     setTheme(target);
   };
 
-  const refreshSessions = useCallback(async () => {
+  const apiHeaders = useCallback(
+    (extra?: Record<string, string>, codeOverride?: string) => {
+      const headers: Record<string, string> = {
+        "X-Client-Id": clientId,
+        ...extra,
+      };
+      const code = codeOverride ?? accessCode;
+      if (code) {
+        headers["X-Access-Code"] = code;
+      }
+      return headers;
+    },
+    [accessCode, clientId]
+  );
+
+  const lockOnUnauthorized = useCallback(() => {
     try {
-      const res = await fetch("/api/sessions");
-      if (!res.ok) return;
-      const data: { sessions: SessionSummary[] } = await res.json();
-      setSessions(data.sessions ?? []);
+      localStorage.removeItem("dataagent-access-code");
     } catch {}
+    setAccessCode("");
+    setUnlocked(false);
+    setAuthRequired(true);
+    setAuthError("访问口令已失效，请重新输入。");
   }, []);
 
+  const refreshSessions = useCallback(
+    async (codeOverride?: string) => {
+      try {
+        const res = await fetch("/api/sessions", {
+          headers: apiHeaders(undefined, codeOverride),
+        });
+        if (res.status === 401) {
+          lockOnUnauthorized();
+          return;
+        }
+        if (!res.ok) return;
+        const data: { sessions: SessionSummary[] } = await res.json();
+        setSessions(data.sessions ?? []);
+      } catch {}
+    },
+    [apiHeaders, lockOnUnauthorized]
+  );
+
+  const loadWorkspaceData = useCallback(
+    async (codeOverride?: string) => {
+      try {
+        const res = await fetch("/api/replay/cases", {
+          headers: apiHeaders(undefined, codeOverride),
+        });
+        if (res.status === 401) {
+          lockOnUnauthorized();
+          return;
+        }
+        if (res.ok) {
+          const data: { cases: ReplayCaseMeta[] } = await res.json();
+          setReplayCases(data.cases);
+        }
+      } catch {}
+      await refreshSessions(codeOverride);
+    },
+    [apiHeaders, lockOnUnauthorized, refreshSessions]
+  );
+
   useEffect(() => {
-    fetch("/api/health")
-      .then((res) => res.json())
-      .then((data: HealthResponse) => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/health");
+        const data: HealthResponse = await res.json();
+        if (!active) return;
         setModels(data.models);
         setSelectedModel(data.default_model);
-      })
-      .catch(() => {});
 
-    fetch("/api/replay/cases")
-      .then((res) => res.json())
-      .then((data: { cases: ReplayCaseMeta[] }) => setReplayCases(data.cases))
-      .catch(() => {});
+        if (!data.auth_required) {
+          setAuthRequired(false);
+          setUnlocked(true);
+          setAuthChecked(true);
+          await loadWorkspaceData();
+          return;
+        }
 
-    refreshSessions();
-  }, [refreshSessions]);
+        setAuthRequired(true);
+        const stored = getStoredAccessCode();
+        if (stored) {
+          const verifyRes = await fetch("/api/auth/verify", {
+            headers: { "X-Client-Id": clientId, "X-Access-Code": stored },
+          });
+          if (!active) return;
+          if (verifyRes.ok) {
+            setAccessCode(stored);
+            setUnlocked(true);
+            setAuthChecked(true);
+            await loadWorkspaceData(stored);
+            return;
+          }
+          try {
+            localStorage.removeItem("dataagent-access-code");
+          } catch {}
+          setAccessCode("");
+        }
+        setUnlocked(false);
+        setAuthChecked(true);
+      } catch {
+        if (active) {
+          setAuthChecked(true);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [clientId, loadWorkspaceData]);
+
+  const handleVerifyAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = authInput.trim();
+    if (!trimmed || authSubmitting) return;
+    setAuthSubmitting(true);
+    setAuthError("");
+    try {
+      const res = await fetch("/api/auth/verify", {
+        headers: { "X-Client-Id": clientId, "X-Access-Code": trimmed },
+      });
+      if (!res.ok) {
+        setAuthError("访问口令不正确。");
+        return;
+      }
+      try {
+        localStorage.setItem("dataagent-access-code", trimmed);
+      } catch {}
+      setAccessCode(trimmed);
+      setAuthInput("");
+      setUnlocked(true);
+      await loadWorkspaceData(trimmed);
+    } catch {
+      setAuthError("网络连接异常，请重试。");
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = () => {
+    if (isStreaming) return;
+    try {
+      localStorage.removeItem("dataagent-access-code");
+    } catch {}
+    setAccessCode("");
+    setUnlocked(false);
+    setActiveSessionId(null);
+    setTurns([]);
+    setSessions([]);
+    setAuthError("");
+  };
 
   const persistSession = useCallback(
     async (sessionId: string, title: string, nextTurns: ChatTurn[], model: string) => {
       try {
         const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             title,
             model,
@@ -112,12 +272,16 @@ export default function App() {
             is_replay: false,
           }),
         });
+        if (res.status === 401) {
+          lockOnUnauthorized();
+          return;
+        }
         if (res.ok) {
           await refreshSessions();
         }
       } catch {}
     },
-    [refreshSessions]
+    [apiHeaders, lockOnUnauthorized, refreshSessions]
   );
 
   const handleNewChat = () => {
@@ -129,7 +293,13 @@ export default function App() {
   const handleSelectSession = async (sessionId: string) => {
     if (isStreaming) return;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+        headers: apiHeaders(),
+      });
+      if (res.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
       if (!res.ok) return;
       const detail: SessionDetail = await res.json();
       setActiveSessionId(detail.id);
@@ -144,9 +314,13 @@ export default function App() {
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ title }),
       });
+      if (res.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
       if (res.ok) {
         await refreshSessions();
       }
@@ -158,7 +332,12 @@ export default function App() {
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
+        headers: apiHeaders(),
       });
+      if (res.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
       if (res.ok) {
         if (activeSessionId === sessionId) {
           setActiveSessionId(null);
@@ -171,7 +350,13 @@ export default function App() {
 
   const handleSelectReplay = async (caseId: string) => {
     if (isStreaming) return;
-    const res = await fetch(`/api/replay/cases/${encodeURIComponent(caseId)}`);
+    const res = await fetch(`/api/replay/cases/${encodeURIComponent(caseId)}`, {
+      headers: apiHeaders(),
+    });
+    if (res.status === 401) {
+      lockOnUnauthorized();
+      return;
+    }
     if (!res.ok) return;
     const trace: AgentTrace = await res.json();
     const userTurn: ChatTurn = {
@@ -256,13 +441,18 @@ export default function App() {
     try {
       const response = await fetch("/api/chat/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           message: text,
           model: selectedModel,
           history,
         }),
       });
+
+      if (response.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
 
       if (!response.ok || !response.body) {
         let detail = "请求失败";
@@ -361,7 +551,7 @@ export default function App() {
       if (shouldGenerateTitle) {
         fetch(`/api/sessions/${encodeURIComponent(targetSessionId)}/title`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             question: text,
             answer: latestAssistant.content,
@@ -378,7 +568,67 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
   const isReplayView = turns.some((t) => t.isReplay);
-  const activeTitle = activeSession?.title ?? (turns[0]?.content ? makeTitleFromQuestion(turns[0].content) : null);
+  const activeTitle =
+    activeSession?.title ?? (turns[0]?.content ? makeTitleFromQuestion(turns[0].content) : null);
+
+  if (!authChecked) {
+    return (
+      <div className="flex h-screen items-center justify-center" style={{ background: "var(--bg)" }}>
+        <BrandMark size={32} thinking />
+      </div>
+    );
+  }
+
+  if (authRequired && !unlocked) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div
+          className="flex h-screen items-center justify-center px-4"
+          style={{ background: "var(--bg)", color: "var(--text)" }}
+        >
+          <form onSubmit={handleVerifyAccess} className="w-full max-w-sm space-y-5">
+            <div className="flex flex-col items-center gap-3">
+              <BrandMark size={38} />
+              <h1 className="text-[22px] font-normal tracking-tight">DataAgent</h1>
+            </div>
+
+            <div className="space-y-2.5">
+              <input
+                type="password"
+                value={authInput}
+                onChange={(e) => setAuthInput(e.target.value)}
+                placeholder="输入访问口令"
+                aria-label="输入访问口令"
+                autoFocus
+                className="composer-input w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors focus:border-[var(--border-strong)]"
+                style={{
+                  background: "var(--surface-elevated)",
+                  borderColor: "var(--border)",
+                  color: "var(--text)",
+                }}
+              />
+              {authError && (
+                <div className="text-xs" style={{ color: "var(--danger)" }}>
+                  {authError}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={!authInput.trim() || authSubmitting}
+                className="w-full rounded-xl py-2.5 text-sm font-medium transition-opacity disabled:opacity-45"
+                style={{
+                  background: "var(--btn-submit-bg)",
+                  color: "var(--btn-submit-text)",
+                }}
+              >
+                进入工作台
+              </button>
+            </div>
+          </form>
+        </div>
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -397,6 +647,8 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
           disabled={isStreaming}
+          showLogout={authRequired}
+          onLogout={handleLogout}
         />
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

@@ -2,15 +2,17 @@
 
 import asyncio
 from datetime import datetime, timezone
+import hmac
 import json
 import os
 import re
 import threading
 from pathlib import Path
 from tempfile import mkdtemp
+from time import monotonic
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
@@ -205,6 +207,57 @@ def create_app(
     semantic_index = SemanticIndex(catalog, db_path)
     executor = SQLiteQuery(db_path, catalog, timeout_seconds=query_timeout)
     spec_by_id = {spec["id"]: spec for spec in _MODEL_SPECS}
+    rate_lock = threading.Lock()
+    rate_buckets: dict[str, list[float]] = {}
+
+    def _expected_access_code() -> str | None:
+        env_values = _load_env_file(env_file)
+        raw = _resolve_setting("DEMO_ACCESS_CODE", env_values)
+        if raw is None:
+            return None
+        cleaned = raw.strip()
+        return cleaned or None
+
+    def _require_access(request: Request) -> None:
+        expected = _expected_access_code()
+        if expected is None:
+            return
+        provided = request.headers.get("X-Access-Code", "")
+        if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="请输入正确的访问口令。")
+
+    def _rate_limit_rpm() -> int:
+        env_values = _load_env_file(env_file)
+        raw = _resolve_setting("RATE_LIMIT_RPM", env_values, "20")
+        try:
+            value = int(str(raw).strip())
+        except ValueError:
+            return 20
+        return max(value, 0)
+
+    def _enforce_rate_limit(request: Request) -> None:
+        limit = _rate_limit_rpm()
+        if limit <= 0:
+            return
+        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        client_ip = forwarded or (request.client.host if request.client else "unknown")
+        now = monotonic()
+        cutoff = now - 60.0
+        with rate_lock:
+            recent = [ts for ts in rate_buckets.get(client_ip, []) if ts > cutoff]
+            if len(recent) >= limit:
+                rate_buckets[client_ip] = recent
+                raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试。")
+            recent.append(now)
+            rate_buckets[client_ip] = recent
+
+    def _resolve_sessions_dir(request: Request) -> Path:
+        cid = request.headers.get("X-Client-Id", "").strip()
+        if not cid:
+            return sessions_dir
+        if len(cid) > 64 or not _SAFE_ID_RE.fullmatch(cid):
+            raise HTTPException(status_code=400, detail="无效的访客标识。")
+        return sessions_dir / cid
 
     def list_models() -> list[dict[str, Any]]:
         env_values = _load_env_file(env_file)
@@ -240,10 +293,17 @@ def create_app(
             "models": models,
             "default_model": available_ids[0] if available_ids else _MODEL_SPECS[0]["id"],
             "replay_count": replay_count,
+            "auth_required": bool(_expected_access_code()),
         }
 
+    @app.get("/api/auth/verify")
+    def verify_auth(request: Request) -> dict[str, Any]:
+        _require_access(request)
+        return {"ok": True}
+
     @app.get("/api/catalog")
-    def get_catalog() -> dict[str, Any]:
+    def get_catalog(request: Request) -> dict[str, Any]:
+        _require_access(request)
         return {
             "version": catalog.version,
             "tables": [
@@ -265,7 +325,8 @@ def create_app(
         }
 
     @app.get("/api/replay/cases")
-    def replay_cases() -> dict[str, Any]:
+    def replay_cases(request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not cases_path.is_file():
             return {"cases": []}
         items = []
@@ -282,7 +343,8 @@ def create_app(
         return {"cases": items}
 
     @app.get("/api/replay/cases/{case_id}")
-    def replay_case_detail(case_id: str) -> dict[str, Any]:
+    def replay_case_detail(case_id: str, request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not _SAFE_ID_RE.fullmatch(case_id):
             raise HTTPException(status_code=400, detail="无效的案例 ID。")
         trace_path = replay_dir / f"{case_id}.trace.json"
@@ -291,11 +353,13 @@ def create_app(
         return json.loads(trace_path.read_text(encoding="utf-8"))
 
     @app.get("/api/sessions")
-    def list_sessions() -> dict[str, Any]:
-        if not sessions_dir.is_dir():
+    def list_sessions(request: Request) -> dict[str, Any]:
+        _require_access(request)
+        target_dir = _resolve_sessions_dir(request)
+        if not target_dir.is_dir():
             return {"sessions": []}
         summaries: list[dict[str, Any]] = []
-        for path in sessions_dir.glob("*.json"):
+        for path in target_dir.glob("*.json"):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -306,20 +370,24 @@ def create_app(
         return {"sessions": summaries}
 
     @app.get("/api/sessions/{session_id}")
-    def get_session(session_id: str) -> dict[str, Any]:
+    def get_session(session_id: str, request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        session_path = sessions_dir / f"{session_id}.json"
+        target_dir = _resolve_sessions_dir(request)
+        session_path = target_dir / f"{session_id}.json"
         if not session_path.is_file():
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
         return json.loads(session_path.read_text(encoding="utf-8"))
 
     @app.put("/api/sessions/{session_id}")
-    def upsert_session(session_id: str, request: SessionUpsertRequest) -> dict[str, Any]:
+    def upsert_session(session_id: str, body: SessionUpsertRequest, request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        session_path = sessions_dir / f"{session_id}.json"
+        target_dir = _resolve_sessions_dir(request)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        session_path = target_dir / f"{session_id}.json"
         now = datetime.now(timezone.utc).isoformat()
         created_at = now
         existing_title = None
@@ -335,7 +403,7 @@ def create_app(
                         existing_source = str(existing["title_source"])
             except (OSError, json.JSONDecodeError):
                 pass
-        title = existing_title or (request.title.strip()[:80] or "新对话")
+        title = existing_title or (body.title.strip()[:80] or "新对话")
         title_source = existing_source or "auto"
         record = {
             "id": session_id,
@@ -343,21 +411,23 @@ def create_app(
             "title_source": title_source,
             "created_at": created_at,
             "updated_at": now,
-            "model": request.model,
-            "turns": request.turns,
-            "is_replay": request.is_replay,
+            "model": body.model,
+            "turns": body.turns,
+            "is_replay": body.is_replay,
         }
         session_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return record
 
     @app.patch("/api/sessions/{session_id}")
-    def rename_session(session_id: str, request: SessionRenameRequest) -> dict[str, Any]:
+    def rename_session(session_id: str, body: SessionRenameRequest, request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        session_path = sessions_dir / f"{session_id}.json"
+        target_dir = _resolve_sessions_dir(request)
+        session_path = target_dir / f"{session_id}.json"
         if not session_path.is_file():
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
-        title = request.title.strip()[:80]
+        title = body.title.strip()[:80]
         if not title:
             raise HTTPException(status_code=400, detail="会话标题不能为空。")
         data = json.loads(session_path.read_text(encoding="utf-8"))
@@ -368,20 +438,25 @@ def create_app(
         return _session_summary(data)
 
     @app.delete("/api/sessions/{session_id}")
-    def delete_session(session_id: str) -> dict[str, Any]:
+    def delete_session(session_id: str, request: Request) -> dict[str, Any]:
+        _require_access(request)
         if not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        session_path = sessions_dir / f"{session_id}.json"
+        target_dir = _resolve_sessions_dir(request)
+        session_path = target_dir / f"{session_id}.json"
         if not session_path.is_file():
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
         session_path.unlink()
         return {"status": "deleted", "id": session_id}
 
     @app.post("/api/sessions/{session_id}/title")
-    def generate_session_title(session_id: str, request: SessionTitleRequest) -> dict[str, Any]:
+    def generate_session_title(session_id: str, body: SessionTitleRequest, request: Request) -> dict[str, Any]:
+        _require_access(request)
+        _enforce_rate_limit(request)
         if not _SAFE_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=400, detail="无效的会话 ID。")
-        session_path = sessions_dir / f"{session_id}.json"
+        target_dir = _resolve_sessions_dir(request)
+        session_path = target_dir / f"{session_id}.json"
         if not session_path.is_file():
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
 
@@ -412,9 +487,9 @@ def create_app(
             (str(t.get("content", "")).strip() for t in turns if isinstance(t, dict) and t.get("role") == "assistant" and str(t.get("content", "")).strip()),
             "",
         )
-        question = request.question.strip() or paired_question or first_question
-        answer = request.answer.strip() or paired_answer or first_answer
-        model_id = request.model or data.get("model") or _MODEL_SPECS[0]["id"]
+        question = body.question.strip() or paired_question or first_question
+        answer = body.answer.strip() or paired_answer or first_answer
+        model_id = body.model or data.get("model") or _MODEL_SPECS[0]["id"]
         spec = spec_by_id.get(model_id, _MODEL_SPECS[0])
 
         raw_title = ""
@@ -442,12 +517,14 @@ def create_app(
         return _session_summary(data)
 
     @app.post("/api/chat/stream")
-    async def chat_stream(request: ChatStreamRequest):
-        message = request.message.strip()
+    async def chat_stream(body: ChatStreamRequest, request: Request):
+        _require_access(request)
+        _enforce_rate_limit(request)
+        message = body.message.strip()
         if not message:
             raise HTTPException(status_code=400, detail="输入问题不能为空。")
 
-        model_id = request.model or _MODEL_SPECS[0]["id"]
+        model_id = body.model or _MODEL_SPECS[0]["id"]
         spec = spec_by_id.get(model_id)
         if spec is None:
             raise HTTPException(status_code=400, detail=f"不支持的模型：{model_id}")
@@ -472,7 +549,7 @@ def create_app(
                         orchestrator = orchestrator_factory(spec, catalog, semantic_index, executor)
                         trace = orchestrator.run(
                             message,
-                            conversation_history=request.history,
+                            conversation_history=body.history,
                             current_date=local_today,
                             on_event=push,
                         )
@@ -517,7 +594,7 @@ def create_app(
                             )
                             trace = orchestrator.run(
                                 message,
-                                conversation_history=request.history,
+                                conversation_history=body.history,
                                 current_date=local_today,
                                 on_event=push,
                             )
