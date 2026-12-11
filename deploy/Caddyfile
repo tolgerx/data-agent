@@ -1,4 +1,4 @@
-{$DOMAIN:olgerx.dev} {
+{$DOMAIN:data-agent.olgerx.dev} {
 	@sse path /api/chat/stream
 	handle @sse {
 		reverse_proxy dataagent:8765 {

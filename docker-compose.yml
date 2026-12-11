@@ -35,7 +35,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      - DOMAIN=${DOMAIN:-olgerx.dev}
+      - DOMAIN=${DOMAIN:-data-agent.olgerx.dev}
       - TZ=${TZ:-Asia/Shanghai}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
