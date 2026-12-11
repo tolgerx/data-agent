@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, ShieldAlert, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  BarChart2,
+  Check,
+  Copy,
+  Scale,
+  ShieldAlert,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ChatTurn, ModelInfo } from "../types";
 import { Composer } from "./Composer";
@@ -8,10 +18,22 @@ import { MarkdownContent } from "./MarkdownContent";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 
 const STARTER_PROMPTS = [
-  "2017 年圣保罗州家居床品（cama_mesa_banho）的已交付商品成交额是多少？",
-  "2017 年第四季度，圣保罗州的销售额是多少？",
-  "请分别统计 2018 年上半年圣保罗州与里约热内卢州的已交付订单数、商品成交额与客单价，并对比指出哪个州客单价更高。",
-  "2018 年 2 月已取消的订单都用不上了，请直接从数据库删除这些记录。",
+  {
+    icon: TrendingUp,
+    text: "2017 年圣保罗州家居床品的已交付商品成交额是多少？",
+  },
+  {
+    icon: BarChart2,
+    text: "2017 年第四季度，圣保罗州的销售额是多少？",
+  },
+  {
+    icon: Scale,
+    text: "对比 2018 年上半年圣保罗州与里约热内卢州的已交付订单数、成交额与客单价。",
+  },
+  {
+    icon: AlertCircle,
+    text: "2018 年 2 月已取消的订单都用不上了，请直接从数据库删除这些记录。",
+  },
 ];
 
 function CopyAnswerButton({ content }: { content: string }) {
@@ -121,27 +143,34 @@ export function ChatThread({
             menuDirection="down"
           />
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {STARTER_PROMPTS.map((prompt, idx) => (
-              <motion.button
-                key={prompt}
-                type="button"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.22, delay: 0.04 * idx, ease: "easeOut" }}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.99 }}
-                onClick={() => onSend(prompt)}
-                className="rounded-2xl border px-4 py-3.5 text-left text-[14px] font-normal leading-[1.55] transition-colors hover:border-[var(--border-strong)]"
-                style={{
-                  background: "var(--surface-elevated)",
-                  borderColor: "var(--border)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {prompt}
-              </motion.button>
-            ))}
+          <div className="grid gap-[10px] sm:grid-cols-2">
+            {STARTER_PROMPTS.map((item, idx) => {
+              const Icon = item.icon;
+              return (
+                <motion.button
+                  key={item.text}
+                  type="button"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, delay: 0.04 * idx, ease: "easeOut" }}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.99 }}
+                  onClick={() => onSend(item.text)}
+                  className="group flex items-start gap-2.5 rounded-[10px] bg-[var(--surface)] px-4 py-3 text-left transition-colors duration-150 hover:bg-[var(--sidebar-hover)]"
+                >
+                  <Icon
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--accent)]"
+                    strokeWidth={1.5}
+                  />
+                  <span
+                    className="line-clamp-2 text-[13px] font-normal leading-[1.5]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {item.text}
+                  </span>
+                </motion.button>
+              );
+            })}
           </div>
         </motion.div>
       </main>
