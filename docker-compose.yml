@@ -7,6 +7,8 @@ services:
         DATAAGENT_UID: ${DATAAGENT_UID:-1000}
         DATAAGENT_GID: ${DATAAGENT_GID:-1000}
     container_name: dataagent
+    labels:
+      org.opencontainers.image.revision: "${DATAAGENT_REVISION:-}"
     restart: unless-stopped
     init: true
     cpus: "1.5"
