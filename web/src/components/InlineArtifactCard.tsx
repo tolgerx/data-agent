@@ -25,7 +25,7 @@ const DIAG_LABELS: Record<string, { label: string; color: string; bg: string }> 
   undecidable: { label: "UNDECIDABLE 放行", color: "var(--warn)", bg: "var(--warn-soft)" },
 };
 
-const SERIES_COLORS = ["#3b6cf6", "#0ea58a"];
+const SERIES_COLORS = ["#2563eb", "#10b981"];
 
 interface InlineArtifactCardProps {
   turnId: string;

@@ -4,34 +4,34 @@
   color-scheme: light dark;
   interpolate-size: allow-keywords;
 
-  --bg: light-dark(#faf9f5, #17171a);
-  --sidebar-bg: light-dark(#f2f0e8, #121215);
-  --sidebar-hover: light-dark(#e9e6dc, #1d1e23);
-  --sidebar-active: light-dark(#e4e0d4, #25262d);
-  --surface: light-dark(#f5f3ec, #1d1e23);
-  --surface-elevated: light-dark(#ffffff, #212228);
-  --surface-muted: light-dark(#eeece4, #292a32);
-  --bubble-user: light-dark(#ece9df, #282931);
-  --border: light-dark(#e5e1d6, #2e303a);
-  --border-strong: light-dark(#d4cec0, #3e414f);
-  --text: light-dark(#1f1e1c, #f3f2ee);
-  --text-muted: light-dark(#6c685f, #9e9b93);
+  --bg: light-dark(#ffffff, #09090b);
+  --sidebar-bg: light-dark(#fafafa, #111113);
+  --sidebar-hover: light-dark(#f4f4f5, #1f1f23);
+  --sidebar-active: light-dark(#e4e4e7, #27272a);
+  --surface: light-dark(#fafafa, #111113);
+  --surface-elevated: light-dark(#ffffff, #18181b);
+  --surface-muted: light-dark(#f4f4f5, #27272a);
+  --bubble-user: light-dark(#f4f4f5, #27272a);
+  --border: light-dark(#e4e4e7, #27272a);
+  --border-strong: light-dark(#d4d4d8, #3f3f46);
+  --text: light-dark(#09090b, #fafafa);
+  --text-muted: light-dark(#52525b, #a1a1aa);
 
-  --brand: light-dark(#c96442, #e07d5a);
-  --brand-soft: light-dark(#fdf2ee, #311d16);
-  --accent: light-dark(#3b6cf6, #6b93ff);
-  --accent-soft: light-dark(#eef3ff, #1a2442);
-  --chart-2: light-dark(#0ea58a, #2dd4bf);
-  --ok: light-dark(#157a4c, #4ade80);
-  --ok-soft: light-dark(#ecfaf3, #092a1c);
+  --brand: light-dark(#2563eb, #60a5fa);
+  --brand-soft: light-dark(#eff6ff, #172554);
+  --accent: light-dark(#2563eb, #60a5fa);
+  --accent-soft: light-dark(#eff6ff, #172554);
+  --chart-2: light-dark(#10b981, #34d399);
+  --ok: light-dark(#15803d, #4ade80);
+  --ok-soft: light-dark(#f0fdf4, #052e16);
   --warn: light-dark(#b45309, #fbbf24);
-  --warn-soft: light-dark(#fef7e6, #35230a);
+  --warn-soft: light-dark(#fffbeb, #451a03);
   --danger: light-dark(#b91c1c, #f87171);
-  --danger-soft: light-dark(#fef2f2, #381313);
+  --danger-soft: light-dark(#fef2f2, #450a0a);
 
-  --shadow-sm: light-dark(rgba(24, 22, 18, 0.05), rgba(0, 0, 0, 0.35));
-  --shadow-lg: light-dark(rgba(24, 22, 18, 0.11), rgba(0, 0, 0, 0.55));
-  --scrollbar-thumb: light-dark(#d2cdc0, #3d3f4a);
+  --shadow-sm: light-dark(rgba(9, 9, 11, 0.04), rgba(0, 0, 0, 0.35));
+  --shadow-lg: light-dark(rgba(9, 9, 11, 0.08), rgba(0, 0, 0, 0.55));
+  --scrollbar-thumb: light-dark(#d4d4d8, #3f3f46);
   --scrollbar-track: transparent;
 }
 
