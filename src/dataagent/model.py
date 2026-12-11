@@ -99,6 +99,7 @@ def call_openai_json(
     reasoning_effort: str | None = None,
     rate_limit_retries: int = 0,
     rate_limit_wait: float = 20.0,
+    json_object: bool = False,
     record_call: Callable[[ModelCall], None] | None = None,
 ) -> dict:
     """Call an OpenAI-compatible chat completion API and parse a JSON object response."""
@@ -119,6 +120,7 @@ def call_openai_json(
                     model=model,
                     temperature=omit if temperature is None else temperature,
                     reasoning_effort=omit if reasoning_effort is None else reasoning_effort,
+                    response_format={"type": "json_object"} if json_object else omit,
                     extra_body={"thinking": {"type": "disabled"}} if disable_thinking else None,
                     messages=[
                         {"role": "system", "content": system_prompt},

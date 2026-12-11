@@ -43,7 +43,17 @@ def load_cases(path: Path) -> dict[str, dict]:
     return cases
 
 
-def select_answerable(path: Path, split: str | None, dataset: str | None) -> dict[str, dict]:
+BEHAVIOR_CATEGORIES = ("clarify", "unanswerable", "security")
+
+
+def _select_cases(
+    path: Path,
+    split: str | None,
+    dataset: str | None,
+    *,
+    categories: tuple[str, ...],
+    empty_error: str,
+) -> dict[str, dict]:
     cases = load_cases(path)
     families = {}
     for identifier, row in cases.items():
@@ -64,12 +74,12 @@ def select_answerable(path: Path, split: str | None, dataset: str | None) -> dic
     selected = {
         identifier: row
         for identifier, row in cases.items()
-        if row.get("category", "answerable") == "answerable"
+        if row.get("category", "answerable") in categories
         and (split is None or row.get("split") == split)
         and (dataset is None or row.get("database") == dataset)
     }
     if not selected:
-        raise ValueError("所选划分和数据库没有可回答的题目。")
+        raise ValueError(empty_error)
     if len({row.get("split") for row in selected.values()}) != 1:
         raise ValueError("题库包含多个划分，请使用 --split 选择其中一个。")
     if len({row.get("database") for row in selected.values()}) != 1:
@@ -82,3 +92,15 @@ def select_answerable(path: Path, split: str | None, dataset: str | None) -> dic
         if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
             raise ValueError(f"{identifier} 的 tags 无效。")
     return selected
+
+
+def select_answerable(path: Path, split: str | None, dataset: str | None) -> dict[str, dict]:
+    return _select_cases(
+        path, split, dataset, categories=("answerable",), empty_error="所选划分和数据库没有可回答的题目。"
+    )
+
+
+def select_behavior(path: Path, split: str | None, dataset: str | None) -> dict[str, dict]:
+    return _select_cases(
+        path, split, dataset, categories=BEHAVIOR_CATEGORIES, empty_error="所选划分和数据库没有行为评测题目。"
+    )

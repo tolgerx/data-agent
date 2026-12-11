@@ -289,5 +289,6 @@ class AgentOrchestratorTests(unittest.TestCase):
         result = decider({"question": "测试"})
         self.assertEqual(result, {"action": "answer", "message": "共 2 笔已交付订单。"})
         self.assertEqual(bodies[0]["reasoning_effort"], "low")
+        self.assertEqual(bodies[0]["response_format"], {"type": "json_object"})
         self.assertNotIn("temperature", bodies[0])
         self.assertEqual(calls[0]["total_tokens"], 62)

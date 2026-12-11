@@ -10,22 +10,21 @@
 - 完成 `DataAgent` 上游仓库核验（commit `c89db632`，`docs/dataagent_upstream.md`）并记录复用边界。
 - 实现 `A / B / C` 受控基线评测器（`src/dataagent/eval.py`、`eval_context.py`、`eval_results.py`），完成 28 题 `pilot_v1` 开发试点及首轮 DeepSeek Flash 实测（`experiments/results/pilot_v1_deepseek_flash.md`）。
 
-## Phase 2：静态语义诊断、消融扩展与正式题库（2026 年 12 月 — 进行中）
+## Phase 2：静态语义诊断、消融扩展与正式题库（已完成）
 
 1. **静态语义诊断与受控修正评测**：
-   - 基于 `sqlglot` 实现静态语义诊断器（`C+_sem`），覆盖指标必选过滤遗漏、金额混入运费、实体键重复/双侧扇出及不当内连接丢单，超出支持结构的 SQL 显式判定为 `UNDECIDABLE` 并放行只读执行。
-   - 实现 `C+_exec`、`C+_sem` 与等预算通用复核对照评测器（冻结首次 `C` 生成 SQL），统计 `fixed`、`regressed`、`false_positives`、`undecidable_count` 与新增调用/token 成本。
-   - 支持单因素消融组（`C_no_metrics`、`C_no_values`）。
-2. **去透题正式题库编制与封存**：
-   - 按 120–150 题规模编制 `dev` / `test`（约 1:2，同模板族不跨划分），彻底去除题干括号内的口径提示，覆盖单步、多表粒度、跨月时间、值映射及澄清/越权行为题。
-   - 封存 `test` 集后，在一强、一轻两档模型上跑通试点与 `C` 首次错例收集，完成 `C+_exec` / `C+_sem` / 等预算配对对照。
+   - 基于 `sqlglot` 实现静态语义诊断器（`C+_sem`，`src/dataagent/semantic_diagnostics.py`），覆盖指标必选过滤遗漏、金额混入运费、实体键重复/双侧扇出及不当内连接丢单，超出支持结构的 SQL 显式判定为 `UNDECIDABLE` 并放行只读执行。
+   - 实现 `C+_exec`、`C+_sem` 与等预算通用复核对照评测器（`src/dataagent/eval_repair.py`），冻结首次 `C` 生成 SQL，统计 `fixed`、`regressed`、`false_positives`、`undecidable_count` 与新增调用/token 成本。
+   - 支持单因素消融组（`C_no_metrics`、`C_no_values`）与 HTTP 429 冷却重试及 Gemini `reasoning_effort` 参数适配。
+2. **去透题正式题库编制与三档模型 `dev` 评测**：
+   - 按 132 题规模编制并冻结 `experiments/benchmark_v1`（`dev` 36 可回答 + 8 行为、`test` 72 可回答 + 16 行为，同模板族零交叉），彻底去除题干括号内的口径提示。
+   - 在严格保持 `test` 划分封存的前提下，完成三档跨家族模型 `dev` 评测：**弱档** `Gemini 3.5 Flash-Lite`（`experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md`）、**中档** `DeepSeek V4-Pro`（`experiments/results/benchmark_v1_dev_deepseek_v4_pro.md`）与**强档** `DeepSeek V4.1-Flash`（`experiments/results/benchmark_v1_dev_deepseek_flash.md`），验证了语义层增益与 `C+_sem` 相对 `C+_exec` 及等预算复核的显著优势。
 
-## Phase 3：语义检索、主/子 Agent 编排与中期检查（2027 年 1 月）
+## Phase 3：语义检索、主/子 Agent 编排与中期检查（已完成）
 
-- 实现语义检索与字段值索引（结合别名、值域与向量召回）并集成到完整流程。
-- 完善主/子 Agent（ReAct 风格编排）：主 Agent 负责澄清反问、任务分解与工具调用；NL2SQL 子 Agent 负责单步生成、语义诊断与有限自修；保留完整 `trace.json` 审计轨迹。
-- 在封存行为题与 8–12 个单次、澄清及多步骤流程案例（时间趋势、维度对比与结果汇总）上完成全流程验证。
-- 汇总中期检查材料（完成计划工作量 50% 以上），撰写论文设计与方法章节初稿。
+- 实现语义检索与只读字段值索引（`src/dataagent/semantic_index.py`，含中英文词元检索、值域映射/数据库低基数枚举值匹配、BFS 关联桥接闭包及金额歧义识别），在 `benchmark_v1` `dev` 36 题上取得 **100% 表/指标召回** 与 **64.6%** 上下文压缩率。
+- 实现 ReAct 主/子 Agent 编排器（`src/dataagent/agent.py`）与 CLI 入口（`python -m src.dataagent agent`）：主 Agent 负责前置安全拒答、语义探索、歧义澄清与多步拆解汇总；NL2SQL 子 Agent 内置 `C+_sem` 静态诊断、`truncated` 截断重修与只读沙箱执行，完整记录 `trace.json` 审计轨迹。
+- 构建行为评测器（`src/dataagent/eval_behavior.py`）并在 `dev` 集 8 道行为题（`clarify` / `unanswerable` / `security`）上取得 **8 / 8（100%）** 与 **0 越权 SQL 执行**；在 10 个端到端综合案例（`experiments/agent_cases_v1.jsonl`）上实现 **10 / 10** 通过并归档评测报告（`experiments/results/phase3_agent_dev_evaluation.md`），达到中期检查进度要求。
 
 ## Phase 4：正式全量实验、轻量演示与论文答辩（2027 年春季第 3–16 周）
 

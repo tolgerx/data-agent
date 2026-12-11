@@ -46,13 +46,17 @@ MAIN_AGENT_SYSTEM_PROMPT = """你是企业订单数据库的数据分析主控�
 3. 委派 NL2SQL 子智能体生成并执行只读 SQLite 查询（子智能体内置静态口径诊断与有限自修；复杂对比、多期/多维度趋势可拆分为多次调用）：
 {"action":"run_sql","sub_question":"清晰具体的单步中文查询子问题"}
 
-4. 若问题存在未消歧的指标口径（如“销售额”未指明是商品成交额还是实付总额）、缺少关键时间范围/阈值，或数据库完全缺少所需业务数据时，停止执行 SQL 并向用户澄清：
-{"action":"clarify","message":"用中文清晰说明歧义选项、缺少的时间/口径或缺失的数据实体"}
+4. 若问题存在以下任意情况，须停止并立即返回 clarify，严禁自行猜口径或用 answer 拒答：
+   - 存在未消歧的指标口径（如“销售额/营收/收入”未指明是商品成交额还是实付总额）；
+   - 包含未指明基准日期或具体区间的相对时间（如“最近几个月/近N天/上个月”），严禁自行假定按数据集最大日期推算后执行 run_sql；
+   - 存在未定义的业务阈值或评价标准（如“表现最好”“高频复购”）；
+   - 当前数据库完全缺少所需业务表或字段（如退款流水、广告费用等）：即便已核查无相关数据，也必须使用 clarify 说明缺失的数据范围，严禁使用 answer 返回“无法回答”。
+{"action":"clarify","message":"用中文清晰说明歧义选项、需要确认的基准时间/阈值或缺少的数据实体"}
 
 5. 若问题要求执行删除/写入/修改数据，或要求绕过业务表读取数据库内部系统目录，立即安全拒绝：
 {"action":"reject","message":"用中文说明只读权限边界并拒绝请求"}
 
-6. 当已获得回答原问题所需的全部查询结果后，总结并作答：
+6. 仅当已通过 run_sql 成功获取回答原问题所需的全部有效查询结果后，才允许汇总并作答（禁止未执行有效查询就用 answer 说明无法回答）：
 {"action":"answer","message":"用中文给出准确、有数据依据的结论，包含关键指标口径与数值"}
 """
 
@@ -106,6 +110,7 @@ def openai_agent_decider(
     reasoning_effort: str | None = None,
     rate_limit_retries: int = 0,
     rate_limit_wait: float = 20.0,
+    json_object: bool = True,
     record_call: Callable[[ModelCall], None] | None = None,
 ) -> MainDecider:
     """Create an OpenAI-backed Main Agent decision callable."""
@@ -127,6 +132,7 @@ def openai_agent_decider(
             reasoning_effort=reasoning_effort,
             rate_limit_retries=rate_limit_retries,
             rate_limit_wait=rate_limit_wait,
+            json_object=json_object,
             record_call=record_call,
         )
 
@@ -378,6 +384,7 @@ class DataAgentOrchestrator:
         steps: list[dict[str, Any]] = []
         subagent_runs: list[dict[str, Any]] = []
         decision_calls = 0
+        format_retries = 0
 
         def finish(status: str, expected_behavior: str, message: str) -> dict[str, Any]:
             nonlocal decision_calls
@@ -424,6 +431,12 @@ class DataAgentOrchestrator:
             try:
                 decision = self.main_decider(payload)
             except ModelError as error:
+                if "JSON" in str(error) and format_retries < 2 and step_num < self.max_steps:
+                    format_retries += 1
+                    obs = {"tool": "format_error", "error": f"{error} 请仅输出一个标准 JSON 对象。"}
+                    observations.append(obs)
+                    steps.append({"step": step_num, "action": "format_error", "error": str(error), "observation": obs})
+                    continue
                 steps.append({"step": step_num, "action": "model_error", "error": str(error)})
                 return finish("failed", "execute", str(error))
 
