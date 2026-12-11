@@ -26,8 +26,8 @@
 - 实现 ReAct 主/子 Agent 编排器（`src/dataagent/agent.py`）与 CLI 入口（`python -m src.dataagent agent`）：主 Agent 负责前置安全拒答、语义探索、歧义澄清与多步拆解汇总；NL2SQL 子 Agent 内置 `C+_sem` 静态诊断、`truncated` 截断重修与只读沙箱执行，完整记录 `trace.json` 审计轨迹。
 - 构建行为评测器（`src/dataagent/eval_behavior.py`）并在 `dev` 集 8 道行为题（`clarify` / `unanswerable` / `security`）上取得 **8 / 8（100%）** 与 **0 越权 SQL 执行**；在 10 个端到端综合案例（`experiments/agent_cases_v1.jsonl`）上实现 **10 / 10** 通过并归档评测报告（`experiments/results/phase3_agent_dev_evaluation.md`），达到中期检查进度要求。
 
-## Phase 4：正式全量实验、轻量演示与论文答辩（2027 年春季第 3–16 周）
+## Phase 4：轻量演示、正式全量实验与论文答辩（2027 年春季第 3–16 周）
 
+- **轻量交互式演示界面（已完成）**：基于 FastAPI SSE（`src/dataagent/server.py`、`python -m src.dataagent serve`）与 React + Tailwind + Recharts 左右分栏工作台（`web/`），支持三档模型切换、多轮上下文歧义追问、实时流式展示语义检索命中依据、图表/结果表与 `C+_sem` 只读审计轨迹，并提供 10 个已归档案例离线回放。
 - 冻结最终配置，在 `test` 集上完成 3 次重复实验、单因素消融、边界复核与错误归因整理。
-- 补齐轻量交互式演示界面（展示提问、语义依据命中、歧义澄清、SQL 安全审计轨迹与结果）。
 - 完成毕业论文撰写、同行评阅修改、复现说明归档与答辩材料准备。

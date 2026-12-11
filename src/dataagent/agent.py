@@ -58,6 +58,8 @@ MAIN_AGENT_SYSTEM_PROMPT = """你是企业订单数据库的数据分析主控�
 
 6. 仅当已通过 run_sql 成功获取回答原问题所需的全部有效查询结果后，才允许汇总并作答（禁止未执行有效查询就用 answer 说明无法回答）：
 {"action":"answer","message":"用中文给出准确、有数据依据的结论，包含关键指标口径与数值"}
+
+7. 若 conversation_history 中存在上一轮澄清反问，且用户本次回复已明确补充所需指标口径、时间范围或阈值，请将其与上一轮用户原问题合并为完整的 sub_question，直接调用 run_sql 执行，禁止再次重复反问。
 """
 
 
@@ -352,13 +354,23 @@ class DataAgentOrchestrator:
         self._decider_calls = decider_calls
         self._sql_calls = sql_calls
 
-    def run(self, question: str) -> dict[str, Any]:
+    def run(
+        self,
+        question: str,
+        *,
+        conversation_history: list[dict[str, str]] | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         started = monotonic()
         decider_start = len(self._decider_calls) if self._decider_calls is not None else 0
         sql_start = len(self._sql_calls) if self._sql_calls is not None else 0
 
+        def emit(event: dict[str, Any]) -> None:
+            if on_event is not None:
+                on_event(event)
+
         if rejection := detect_security_violation(question):
-            return {
+            trace = {
                 "question": question,
                 "status": "reject",
                 "expected_behavior": "reject",
@@ -370,8 +382,22 @@ class DataAgentOrchestrator:
                 "total_tokens": 0,
                 "elapsed_ms": round((monotonic() - started) * 1000),
             }
+            emit({"type": "done", "trace": trace})
+            return trace
 
-        initial_retrieval = self.semantic_index.retrieve(question)
+        history_list = list(conversation_history or [])
+        last_user = next(
+            (
+                str(msg.get("content", "")).strip()
+                for msg in reversed(history_list)
+                if msg.get("role") == "user" and str(msg.get("content", "")).strip()
+            ),
+            "",
+        )
+        retrieval_query = f"{last_user} {question}".strip() if last_user else question
+        initial_retrieval = self.semantic_index.retrieve(retrieval_query)
+        emit({"type": "retrieval", "evidence": initial_retrieval["evidence"]})
+
         catalog_overview = {
             "tables": list(self.catalog.tables.keys()),
             "metrics": [
@@ -405,7 +431,7 @@ class DataAgentOrchestrator:
                 total_tokens = sum(reported_tokens) if reported_tokens else None
             else:
                 total_tokens = 0
-            return {
+            trace = {
                 "question": question,
                 "status": status,
                 "expected_behavior": expected_behavior,
@@ -417,9 +443,11 @@ class DataAgentOrchestrator:
                 "total_tokens": total_tokens,
                 "elapsed_ms": round((monotonic() - started) * 1000),
             }
+            emit({"type": "done", "trace": trace})
+            return trace
 
         for step_num in range(1, self.max_steps + 1):
-            payload = {
+            payload: dict[str, Any] = {
                 "question": question,
                 "step": step_num,
                 "max_steps": self.max_steps,
@@ -427,6 +455,8 @@ class DataAgentOrchestrator:
                 "initial_retrieval": initial_retrieval["evidence"],
                 "observations": observations,
             }
+            if history_list:
+                payload["conversation_history"] = history_list
             decision_calls += 1
             try:
                 decision = self.main_decider(payload)
@@ -436,11 +466,13 @@ class DataAgentOrchestrator:
                     obs = {"tool": "format_error", "error": f"{error} 请仅输出一个标准 JSON 对象。"}
                     observations.append(obs)
                     steps.append({"step": step_num, "action": "format_error", "error": str(error), "observation": obs})
+                    emit({"type": "step", "step": step_num, "action": "format_error", "decision": {"action": "format_error"}})
                     continue
                 steps.append({"step": step_num, "action": "model_error", "error": str(error)})
                 return finish("failed", "execute", str(error))
 
             action = decision.get("action") if isinstance(decision, dict) else None
+            emit({"type": "step", "step": step_num, "action": action, "decision": decision})
             if action == "lookup_semantics":
                 query = str(decision.get("query") or question)
                 retrieved = self.semantic_index.retrieve(query)
@@ -473,6 +505,7 @@ class DataAgentOrchestrator:
                     repairs=self.repairs,
                 )
                 subagent_runs.append(sub_result)
+                emit({"type": "subagent", "subagent_run": sub_result})
                 obs = _compact_subagent_observation(sub_result)
                 observations.append(obs)
                 steps.append({"step": step_num, "decision": decision, "observation": obs})

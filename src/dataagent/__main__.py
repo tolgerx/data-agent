@@ -67,6 +67,12 @@ def main() -> int:
     thinking.add_argument("--disable-thinking", action="store_true")
     thinking.add_argument("--reasoning-effort", choices=REASONING_EFFORTS, default=None)
 
+    serve = commands.add_parser("serve", help="启动轻量交互式 Web 演示服务")
+    serve.add_argument("--db", type=Path, default=Path("data/olist.sqlite"))
+    serve.add_argument("--catalog", type=Path, default=Path("configs/olist_catalog.json"))
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+
     args = parser.parse_args()
 
     runs = Path("workspace/runs")
@@ -78,6 +84,16 @@ def main() -> int:
             database = run_dir / "orders.sqlite"
             create_demo_database(database)
             return run_query(run_dir, database, catalog, DEMO_QUESTION, demo_draft, "offline-demo")
+
+        if args.command == "serve":
+            if not args.db.is_file():
+                parser.error("请提供现有的 SQLite 数据库文件。")
+            import uvicorn
+            from .server import create_app
+
+            app = create_app(args.db, args.catalog)
+            uvicorn.run(app, host=args.host, port=args.port)
+            return 0
 
         if not args.db.is_file() or not args.question.strip():
             parser.error("请提供现有的 SQLite 文件和非空问题。")

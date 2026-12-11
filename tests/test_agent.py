@@ -292,3 +292,45 @@ class AgentOrchestratorTests(unittest.TestCase):
         self.assertEqual(bodies[0]["response_format"], {"type": "json_object"})
         self.assertNotIn("temperature", bodies[0])
         self.assertEqual(calls[0]["total_tokens"], 62)
+
+    def test_multiturn_clarification_enriches_retrieval_and_emits_events(self):
+        events = []
+        seen_payloads = []
+        decisions = [
+            {"action": "run_sql", "sub_question": "统计2017年圣保罗州已交付订单的商品成交额"},
+            {"action": "answer", "message": "2017年圣保罗州商品成交额为 100.0 BRL。"},
+        ]
+        sql = (
+            "SELECT ROUND(COALESCE(SUM(oi.price), 0), 2) "
+            "FROM orders o JOIN customers c ON c.customer_id = o.customer_id "
+            "LEFT JOIN order_items oi ON oi.order_id = o.order_id "
+            "WHERE o.order_status = 'delivered' AND c.customer_state = 'SP'"
+        )
+
+        def fake_decider(payload):
+            seen_payloads.append(payload)
+            return decisions.pop(0)
+
+        orchestrator = DataAgentOrchestrator(
+            db_path=self.db,
+            catalog=self.catalog,
+            executor=self.executor,
+            main_decider=fake_decider,
+            sql_generator=lambda *_args, **_kwargs: {"action": "sql", "sql": sql},
+            semantic_index=self.index,
+        )
+        history = [
+            {"role": "user", "content": "2017 年圣保罗州的销售额是多少？"},
+            {"role": "assistant", "content": "请确认销售额口径：商品成交额或已交付实付总额？"},
+        ]
+        trace = orchestrator.run(
+            "按商品成交额",
+            conversation_history=history,
+            on_event=events.append,
+        )
+        self.assertEqual(trace["status"], "success")
+        self.assertEqual(seen_payloads[0]["conversation_history"], history)
+        # Merged retrieval query ("2017 年圣保罗州的销售额是多少？ 按商品成交额") picks up SP state + 商品成交额 metric.
+        hits = {(h["table"], h["column"], h["canonical_value"]) for h in trace["semantic_evidence"]["value_hits"]}
+        self.assertIn(("customers", "customer_state", "SP"), hits)
+        self.assertEqual([e["type"] for e in events], ["retrieval", "step", "subagent", "step", "done"])

@@ -24,6 +24,9 @@ dist/
 
 # Optional frontend
 node_modules/
+web/node_modules/
+web/dist/
+*.tsbuildinfo
 .next/
 
 # Local data, third-party checkouts and generated artifacts

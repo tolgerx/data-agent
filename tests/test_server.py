@@ -1,0 +1,127 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fastapi.testclient import TestClient
+
+from src.dataagent.agent import DataAgentOrchestrator
+from src.dataagent.server import create_app
+from tests.test_agent import OLIST_CATALOG, create_agent_test_db
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.db = self.root / "olist.sqlite"
+        create_agent_test_db(self.db)
+        self.env_file = self.root / ".env"
+        self.env_file.write_text(
+            "LLM_BASE_URL=https://api.deepseek.com\n"
+            "LLM_API_KEY=secret-test-key-should-never-leak\n"
+            "GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/\n"
+            "GEMINI_API_KEY=\n",
+            encoding="utf-8",
+        )
+        self.cases_file = self.root / "cases.jsonl"
+        self.cases_file.write_text(
+            json.dumps({
+                "id": "case_01",
+                "type": "single_step",
+                "expected_behavior": "execute",
+                "question": "商品成交额？",
+            }, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        self.replay_dir = self.root / "replay"
+        self.replay_dir.mkdir()
+        (self.replay_dir / "case_01.trace.json").write_text(
+            json.dumps({"id": "case_01", "status": "success", "message": "150.0"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        self.seen_histories = []
+
+        def mock_factory(_spec, catalog, semantic_index, executor):
+            decisions = [
+                {"action": "run_sql", "sub_question": "统计已交付订单的商品成交额"},
+                {"action": "answer", "message": "商品成交额为 150.0 BRL。"},
+            ]
+            sql = (
+                "SELECT ROUND(COALESCE(SUM(oi.price), 0), 2) AS gmv "
+                "FROM orders o LEFT JOIN order_items oi ON oi.order_id = o.order_id "
+                "WHERE o.order_status = 'delivered'"
+            )
+
+            def decider(payload):
+                self.seen_histories.append(payload.get("conversation_history", []))
+                return decisions.pop(0)
+
+            return DataAgentOrchestrator(
+                db_path=self.db,
+                catalog=catalog,
+                executor=executor,
+                main_decider=decider,
+                sql_generator=lambda *_args, **_kwargs: {"action": "sql", "sql": sql},
+                semantic_index=semantic_index,
+            )
+
+        self.app = create_app(
+            self.db,
+            OLIST_CATALOG,
+            env_file=self.env_file,
+            cases_path=self.cases_file,
+            replay_dir=self.replay_dir,
+            static_dir=self.root / "missing_static",
+            runs_dir=self.root / "runs",
+            orchestrator_factory=mock_factory,
+        )
+        self.client = TestClient(self.app)
+
+    def test_health_and_catalog_never_leak_api_keys(self):
+        resp = self.client.get("/api/health")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertNotIn("secret-test-key-should-never-leak", resp.text)
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["replay_count"], 1)
+        self.assertEqual([m["id"] for m in body["models"]], ["deepseek-flash", "deepseek-v4-pro", "gemini-3.5-flash-lite"])
+
+        cat = self.client.get("/api/catalog")
+        self.assertEqual(cat.status_code, 200)
+        self.assertGreaterEqual(len(cat.json()["metrics"]), 5)
+
+    def test_replay_endpoints_and_path_traversal_guard(self):
+        listing = self.client.get("/api/replay/cases")
+        self.assertEqual(listing.status_code, 200)
+        self.assertTrue(listing.json()["cases"][0]["has_trace"])
+
+        detail = self.client.get("/api/replay/cases/case_01")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["id"], "case_01")
+
+        bad = self.client.get("/api/replay/cases/..secret")
+        self.assertEqual(bad.status_code, 400)
+
+        missing = self.client.get("/api/replay/cases/case_99")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_chat_stream_emits_sse_events_and_forwards_history(self):
+        history = [
+            {"role": "user", "content": "销售额是多少？"},
+            {"role": "assistant", "content": "商品成交额还是已交付实付总额？"},
+        ]
+        with self.client.stream(
+            "POST",
+            "/api/chat/stream",
+            json={"message": "按商品成交额", "model": "deepseek-flash", "history": history},
+        ) as resp:
+            self.assertEqual(resp.status_code, 200)
+            events = []
+            for line in resp.iter_lines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        self.assertEqual([e["type"] for e in events], ["retrieval", "step", "subagent", "step", "done"])
+        self.assertEqual(events[-1]["trace"]["status"], "success")
+        self.assertEqual(events[-1]["trace"]["subagent_runs"][0]["result"]["rows"], [[150.0]])
+        self.assertEqual(self.seen_histories[0], history)
