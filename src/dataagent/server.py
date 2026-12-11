@@ -130,7 +130,7 @@ def _generate_title_via_llm(
         "messages": [
             {
                 "role": "system",
-                "content": "请根据用户的业务数据提问，生成一个简短、清晰的中文会话标题（不超过14个汉字，不加引号、标点或前缀）。只输出标题文本。",
+                "content": "请根据对话核心主题，生成一个简短凝练的中文会话标题（4~14个字，不加引号、标点或前缀）。只输出标题文本。",
             },
             {"role": "user", "content": snippet},
         ],
@@ -158,6 +158,7 @@ def _session_summary(data: dict[str, Any]) -> dict[str, Any]:
         "model": data.get("model"),
         "turn_count": len(data.get("turns", [])),
         "is_replay": bool(data.get("is_replay", False)),
+        "title_source": data.get("title_source", "auto"),
     }
 
 
@@ -321,17 +322,25 @@ def create_app(
         session_path = sessions_dir / f"{session_id}.json"
         now = datetime.now(timezone.utc).isoformat()
         created_at = now
+        existing_title = None
+        existing_source = None
         if session_path.is_file():
             try:
                 existing = json.loads(session_path.read_text(encoding="utf-8"))
-                if isinstance(existing, dict) and existing.get("created_at"):
-                    created_at = str(existing["created_at"])
+                if isinstance(existing, dict):
+                    if existing.get("created_at"):
+                        created_at = str(existing["created_at"])
+                    if existing.get("title_source") in ("ai", "user") and str(existing.get("title", "")).strip():
+                        existing_title = str(existing["title"]).strip()
+                        existing_source = str(existing["title_source"])
             except (OSError, json.JSONDecodeError):
                 pass
-        title = request.title.strip()[:80] or "新对话"
+        title = existing_title or (request.title.strip()[:80] or "新对话")
+        title_source = existing_source or "auto"
         record = {
             "id": session_id,
             "title": title,
+            "title_source": title_source,
             "created_at": created_at,
             "updated_at": now,
             "model": request.model,
@@ -353,6 +362,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="会话标题不能为空。")
         data = json.loads(session_path.read_text(encoding="utf-8"))
         data["title"] = title
+        data["title_source"] = "user"
         data["updated_at"] = datetime.now(timezone.utc).isoformat()
         session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return _session_summary(data)
@@ -376,15 +386,34 @@ def create_app(
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
 
         data = json.loads(session_path.read_text(encoding="utf-8"))
+        if data.get("title_source") == "user":
+            return _session_summary(data)
         turns = data.get("turns", []) if isinstance(data.get("turns"), list) else []
-        question = request.question.strip() or next(
-            (str(t.get("content", "")).strip() for t in turns if t.get("role") == "user" and str(t.get("content", "")).strip()),
+
+        paired_question = ""
+        paired_answer = ""
+        for idx, turn in enumerate(turns):
+            if (
+                isinstance(turn, dict)
+                and turn.get("role") == "assistant"
+                and turn.get("status") == "success"
+                and str(turn.get("content", "")).strip()
+            ):
+                paired_answer = str(turn.get("content", "")).strip()
+                if idx > 0 and isinstance(turns[idx - 1], dict) and turns[idx - 1].get("role") == "user":
+                    paired_question = str(turns[idx - 1].get("content", "")).strip()
+                break
+
+        first_question = next(
+            (str(t.get("content", "")).strip() for t in turns if isinstance(t, dict) and t.get("role") == "user" and str(t.get("content", "")).strip()),
             "",
         )
-        answer = request.answer.strip() or next(
-            (str(t.get("content", "")).strip() for t in turns if t.get("role") == "assistant" and str(t.get("content", "")).strip()),
+        first_answer = next(
+            (str(t.get("content", "")).strip() for t in turns if isinstance(t, dict) and t.get("role") == "assistant" and str(t.get("content", "")).strip()),
             "",
         )
+        question = request.question.strip() or paired_question or first_question
+        answer = request.answer.strip() or paired_answer or first_answer
         model_id = request.model or data.get("model") or _MODEL_SPECS[0]["id"]
         spec = spec_by_id.get(model_id, _MODEL_SPECS[0])
 
@@ -406,6 +435,8 @@ def create_app(
                         raw_title = ""
 
         data["title"] = _clean_generated_title(raw_title, question or str(data.get("title", "新建会话")))
+        if raw_title.strip():
+            data["title_source"] = "ai"
         data["updated_at"] = datetime.now(timezone.utc).isoformat()
         session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return _session_summary(data)
@@ -436,11 +467,13 @@ def create_app(
 
             def worker() -> None:
                 try:
+                    local_today = datetime.now().astimezone().strftime("%Y-%m-%d")
                     if orchestrator_factory is not None:
                         orchestrator = orchestrator_factory(spec, catalog, semantic_index, executor)
                         trace = orchestrator.run(
                             message,
                             conversation_history=request.history,
+                            current_date=local_today,
                             on_event=push,
                         )
                     else:
@@ -485,6 +518,7 @@ def create_app(
                             trace = orchestrator.run(
                                 message,
                                 conversation_history=request.history,
+                                current_date=local_today,
                                 on_event=push,
                             )
                     try:

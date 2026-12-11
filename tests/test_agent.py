@@ -426,3 +426,38 @@ class AgentOrchestratorTests(unittest.TestCase):
             followup_trace["follow_ups"],
             ["对比圣保罗州与里约热内卢州", "按季度查看变化趋势"],
         )
+
+    def test_current_date_injection_and_optional_omission(self):
+        seen_decider_payloads = []
+        seen_sql_contexts = []
+        decisions = [
+            {"action": "run_sql", "sub_question": "统计2026-12-09当天的已交付订单数"},
+            {"action": "answer", "message": "暂无订单。"},
+            {"action": "clarify", "message": "请确认具体日期范围。"},
+        ]
+        sql = "SELECT COUNT(*) FROM orders WHERE order_status = 'delivered'"
+
+        def fake_decider(payload):
+            seen_decider_payloads.append(payload)
+            return decisions.pop(0)
+
+        def fake_sql(_q, ctx, _prev, *, attempts=None):
+            seen_sql_contexts.append(dict(ctx))
+            return {"action": "sql", "sql": sql}
+
+        orchestrator = DataAgentOrchestrator(
+            db_path=self.db,
+            catalog=self.catalog,
+            executor=self.executor,
+            main_decider=fake_decider,
+            sql_generator=fake_sql,
+            semantic_index=self.index,
+        )
+        t_with_date = orchestrator.run("两天前的订单数是多少？", current_date="2026-12-11")
+        self.assertEqual(t_with_date["status"], "success")
+        self.assertEqual(seen_decider_payloads[0]["current_date"], "2026-12-11")
+        self.assertEqual(seen_sql_contexts[0]["current_date"], "2026-12-11")
+
+        t_without_date = orchestrator.run("最近几天的订单数是多少？")
+        self.assertEqual(t_without_date["status"], "clarification")
+        self.assertNotIn("current_date", seen_decider_payloads[-1])

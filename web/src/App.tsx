@@ -198,6 +198,8 @@ export default function App() {
 
     const existingSession = sessions.find((s) => s.id === activeSessionId);
     const isNewSession = !existingSession;
+    const hadPriorSuccess = turns.some((t) => t.role === "assistant" && t.status === "success");
+    const isUserLockedTitle = existingSession?.title_source === "user";
     const targetSessionId = activeSessionId ?? `sess_${Date.now()}`;
     const targetTitle = existingSession
       ? existingSession.title
@@ -350,7 +352,13 @@ export default function App() {
     } finally {
       setIsStreaming(false);
       await persistSession(targetSessionId, targetTitle, [...baseTurns, latestAssistant], selectedModel);
-      if (isNewSession && text.trim()) {
+      const shouldGenerateTitle =
+        !isUserLockedTitle &&
+        text.trim() &&
+        (isNewSession ||
+          existingSession?.title_source === "auto" ||
+          (!hadPriorSuccess && latestAssistant.status === "success"));
+      if (shouldGenerateTitle) {
         fetch(`/api/sessions/${encodeURIComponent(targetSessionId)}/title`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },

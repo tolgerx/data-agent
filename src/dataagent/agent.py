@@ -48,7 +48,7 @@ MAIN_AGENT_SYSTEM_PROMPT = """你是企业订单数据库的数据分析主控�
 
 4. 若问题存在以下任意情况，须停止并立即返回 clarify，严禁自行猜口径、擅自执行 run_sql 或误用 chat：
    - 存在未消歧的指标口径（如“销售额/营收/收入”未指明是商品成交额还是实付总额）；
-   - 包含未指明基准日期或具体区间的相对时间（如“最近几个月/近N天/上个月”），严禁自行假定按数据集最大日期推算后执行 run_sql；
+   - 包含未指明基准日期或具体区间的相对时间（如“最近几个月/近N天/上个月”）：若请求上下文中未提供 current_date，严禁自行假定按数据集最大日期推算后执行 run_sql，必须返回 clarify；若请求上下文中已提供 current_date（用户当前系统本地日期），请以 current_date 为基准将“今天/昨天/一天前/两天前/近N天/本月”换算为明确的具体日期区间（YYYY-MM-DD）写入 sub_question 后调用 run_sql（若该日期在库内无订单记录，再温和提示暂无数据并建议改查历史区间）；
    - 存在未定义的业务阈值或评价标准（如“表现最好”“高频复购”）；
    - 当前数据库完全缺少所需业务表或字段（如退款流水、广告费用、成本利润等）：即便已核查无相关数据，也必须使用 clarify 用温和业务语言说明缺失范围并给出可切换的目录内替代建议，严禁吐出报错代码或用 answer 返回“无法回答”。
 {"action":"clarify","message":"用中文温和清晰说明歧义选项、需确认条件或缺失的数据范围","options":["可点击的选项1","可点击的选项2"]}
@@ -214,6 +214,7 @@ def run_nl2sql_subagent(
     semantic_index: SemanticIndex | None = None,
     repairs: int = 2,
     use_retrieval: bool = True,
+    current_date: str | None = None,
 ) -> dict[str, Any]:
     """Generate, statically diagnose (`C+_sem`), execute, and repair a single-step SQL query."""
     if not 0 <= repairs <= 2:
@@ -234,6 +235,8 @@ def run_nl2sql_subagent(
         "schema": {"format": "ddl", "tables": ddl_by_table} if ddl_by_table else {"tables": business_semantics["tables"]},
         "business_semantics": business_semantics,
     }
+    if current_date:
+        prompt_context["current_date"] = current_date
 
     history: list[Attempt] = []
     attempt_records: list[dict[str, Any]] = []
@@ -422,6 +425,7 @@ class DataAgentOrchestrator:
         question: str,
         *,
         conversation_history: list[dict[str, Any]] | None = None,
+        current_date: str | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         started = monotonic()
@@ -558,6 +562,8 @@ class DataAgentOrchestrator:
                 payload["conversation_history"] = history_list
             if prior_query_context:
                 payload["prior_query_context"] = prior_query_context
+            if current_date:
+                payload["current_date"] = current_date
             decision_calls += 1
             try:
                 decision = self.main_decider(payload)
@@ -604,6 +610,7 @@ class DataAgentOrchestrator:
                     generator=self.sql_generator,
                     semantic_index=self.semantic_index,
                     repairs=self.repairs,
+                    current_date=current_date,
                 )
                 subagent_runs.append(sub_result)
                 emit({"type": "subagent", "subagent_run": sub_result})

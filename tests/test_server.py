@@ -223,11 +223,35 @@ class ServerTests(unittest.TestCase):
         title_resp = client.post("/api/sessions/sess_title/title", json={})
         self.assertEqual(title_resp.status_code, 200)
         self.assertEqual(title_resp.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+        self.assertEqual(title_resp.json()["title_source"], "ai")
         self.assertEqual(seen_calls[0][2], "deepseek-flash")
+
+        # Subsequent PUT with truncated prompt must preserve the AI title
+        put_followup = client.put(
+            "/api/sessions/sess_title",
+            json={
+                "title": "请分别统计 2018 年上半年圣保罗州与里约热内卢州...",
+                "model": "deepseek-flash",
+                "turns": [
+                    {"id": "u-1", "role": "user", "content": "对比 SP 与 RJ 上半年客单价", "steps": []},
+                ],
+            },
+        )
+        self.assertEqual(put_followup.status_code, 200)
+        self.assertEqual(put_followup.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+        self.assertEqual(put_followup.json()["title_source"], "ai")
+
+        # Manual rename locks title_source='user' and prevents AI overwrite
+        renamed = client.patch("/api/sessions/sess_title", json={"title": "手动固定标题"})
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["title_source"], "user")
+        locked_title = client.post("/api/sessions/sess_title/title", json={"question": "新问题"})
+        self.assertEqual(locked_title.status_code, 200)
+        self.assertEqual(locked_title.json()["title"], "手动固定标题")
 
         persisted = client.get("/api/sessions/sess_title")
         self.assertEqual(persisted.status_code, 200)
-        self.assertEqual(persisted.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+        self.assertEqual(persisted.json()["title"], "手动固定标题")
 
         self.assertEqual(client.post("/api/sessions/..secret/title", json={}).status_code, 400)
         self.assertEqual(client.post("/api/sessions/missing_sess/title", json={}).status_code, 404)

@@ -126,6 +126,7 @@ export interface SessionSummary {
   model?: string | null;
   turn_count: number;
   is_replay?: boolean;
+  title_source?: "auto" | "ai" | "user";
 }
 
 export interface SessionDetail extends SessionSummary {

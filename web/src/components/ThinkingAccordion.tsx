@@ -13,14 +13,14 @@ const ACTION_LABELS: Record<string, string> = {
   format_error: "修正输出格式",
 };
 
-function getStreamingLabel(turn: ChatTurn): string {
+function getStreamingLabel(turn: ChatTurn, hasRealSemanticHit: boolean): string {
   const lastStep = turn.steps[turn.steps.length - 1];
   const act = String(lastStep?.decision?.action ?? lastStep?.action ?? "");
   if (act === "run_sql") return "正在生成并校验 SQL…";
   if (act === "inspect_values") return "正在校验枚举值…";
   if (act === "answer") return "正在汇总分析结果…";
-  if (act === "lookup_semantics" || turn.liveRetrieval) return "正在解析业务口径…";
-  return "正在检索语义口径…";
+  if (act === "lookup_semantics" || hasRealSemanticHit) return "正在解析业务口径…";
+  return "思考中…";
 }
 
 function formatDuration(ms?: number): string | null {
@@ -31,21 +31,30 @@ function formatDuration(ms?: number): string | null {
 
 export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
   const isStreaming = turn.status === "streaming";
-  const [expanded, setExpanded] = useState(() => isStreaming);
+  const retrieval = turn.trace?.semantic_evidence ?? turn.liveRetrieval ?? null;
+  const subruns = turn.trace?.subagent_runs ?? turn.liveSubagents ?? [];
+  const inherited = turn.trace?.inherited_context ?? turn.inheritedContext ?? [];
+  const hasRealSemanticHit = Boolean(
+    retrieval && (retrieval.matched_metrics.length > 0 || retrieval.value_hits.length > 0)
+  );
+  const hasTimelineContent = inherited.length > 0 || turn.steps.length > 0 || hasRealSemanticHit;
+
+  const [expanded, setExpanded] = useState(() => isStreaming && hasTimelineContent);
   const wasStreamingRef = useRef(isStreaming);
+  const wasTimelineRef = useRef(hasTimelineContent);
 
   useEffect(() => {
     if (!wasStreamingRef.current && isStreaming) {
+      setExpanded(hasTimelineContent);
+    } else if (isStreaming && hasTimelineContent && !wasTimelineRef.current) {
       setExpanded(true);
     } else if (wasStreamingRef.current && !isStreaming) {
       setExpanded(false);
     }
     wasStreamingRef.current = isStreaming;
-  }, [isStreaming]);
+    wasTimelineRef.current = hasTimelineContent;
+  }, [isStreaming, hasTimelineContent]);
 
-  const retrieval = turn.trace?.semantic_evidence ?? turn.liveRetrieval ?? null;
-  const subruns = turn.trace?.subagent_runs ?? turn.liveSubagents ?? [];
-  const inherited = turn.trace?.inherited_context ?? turn.inheritedContext ?? [];
   const repairCount = subruns.filter((s) => s.attempts.length > 1).length;
   const durationLabel = formatDuration(turn.trace?.elapsed_ms);
 
@@ -53,13 +62,13 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
     return null;
   }
 
-  if (!isStreaming && turn.steps.length === 0 && !retrieval && inherited.length === 0) {
+  if (!isStreaming && !hasTimelineContent) {
     return null;
   }
 
   let summaryText = "";
   if (isStreaming) {
-    summaryText = getStreamingLabel(turn);
+    summaryText = getStreamingLabel(turn, hasRealSemanticHit);
   } else if (repairCount > 0) {
     const parts = [`已自动修正 ${repairCount} 次口径`, `${turn.steps.length} 步`];
     if (durationLabel) parts.push(durationLabel);
@@ -170,6 +179,7 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
               )}
 
               {retrieval &&
+                (hasRealSemanticHit || turn.steps.length > 0) &&
                 (retrieval.matched_metrics.length > 0 || retrieval.selected_tables.length > 0) && (
                   <div className="space-y-1.5">
                     <div>命中指标与关联表</div>
