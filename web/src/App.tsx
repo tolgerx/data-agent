@@ -19,6 +19,8 @@ import type {
   SubagentRun,
 } from "./types";
 
+const REQUEST_TIMEOUT_MS = 8000;
+
 function getSystemScheme(): "light" | "dark" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
@@ -61,6 +63,7 @@ export default function App() {
   const accessCode = useRef("");
   const activeRevision = useRef(0);
   const activeRun = useRef<{ id: string; controller: AbortController } | null>(null);
+  const sessionListRequest = useRef<AbortController | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [startupError, setStartupError] = useState(false);
@@ -165,63 +168,79 @@ export default function App() {
     activeRevision.current = 0;
     setActiveSessionId(null);
     setSessions([]);
+    setReplayCases([]);
     setTurns([]);
     setUnlocked(false);
     setAuthRequired(true);
     setAuthError("访问口令已失效，请重新输入。");
   }, []);
 
-  const refreshSessions = useCallback(
-    async (codeOverride?: string) => {
-      try {
-        const res = await fetch("/api/sessions", {
-          headers: apiHeaders(undefined, codeOverride),
-        });
-        if (res.status === 401) {
-          lockOnUnauthorized();
-          return;
+  const refreshSessions = useCallback(async () => {
+    sessionListRequest.current?.abort();
+    const controller = new AbortController();
+    sessionListRequest.current = controller;
+    try {
+      const res = await fetch("/api/sessions", {
+        headers: apiHeaders(),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      });
+      if (controller.signal.aborted) return;
+      if (res.status === 401) {
+        lockOnUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        if (res.status === 429 || res.status === 503) {
+          const detail = await readErrorDetail(res, "请求过于频繁，请稍后再试。");
+          if (!controller.signal.aborted) showToast(detail);
         }
-        if (!res.ok) {
-          if (res.status === 429 || res.status === 503) {
-            showToast(await readErrorDetail(res, "请求过于频繁，请稍后再试。"));
-          }
-          return;
-        }
-        const data: { sessions: SessionSummary[] } = await res.json();
-        setSessions(data.sessions ?? []);
-      } catch {}
-    },
-    [apiHeaders, lockOnUnauthorized, showToast]
-  );
+        return;
+      }
+      const data: { sessions: SessionSummary[] } = await res.json();
+      if (!controller.signal.aborted) setSessions(data.sessions ?? []);
+    } catch {} finally {
+      if (sessionListRequest.current === controller) sessionListRequest.current = null;
+    }
+  }, [apiHeaders, lockOnUnauthorized, showToast]);
 
-  const loadWorkspaceData = useCallback(
-    async (codeOverride?: string) => {
+  useEffect(() => {
+    if (!unlocked) return;
+    const controller = new AbortController();
+    void refreshSessions();
+    void (async () => {
       try {
         const res = await fetch("/api/replay/cases", {
-          headers: apiHeaders(undefined, codeOverride),
+          headers: apiHeaders(),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
         });
+        if (controller.signal.aborted) return;
         if (res.status === 401) {
           lockOnUnauthorized();
           return;
         }
         if (res.ok) {
           const data: { cases: ReplayCaseMeta[] } = await res.json();
-          setReplayCases(data.cases);
+          if (!controller.signal.aborted) setReplayCases(data.cases);
         }
       } catch {}
-      await refreshSessions(codeOverride);
-    },
-    [apiHeaders, lockOnUnauthorized, refreshSessions]
-  );
+    })();
+    return () => {
+      controller.abort();
+      sessionListRequest.current?.abort();
+    };
+  }, [unlocked, apiHeaders, lockOnUnauthorized, refreshSessions]);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
+    const controller = new AbortController();
+    void (async () => {
       try {
-        const res = await fetch("/api/health", { signal: AbortSignal.timeout(8000) });
+        const res = await fetch("/api/health", {
+          headers: { "X-DataAgent-Startup": "1" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+        });
         if (!res.ok) throw new Error("Health check failed");
         const data: HealthResponse = await res.json();
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setModels(data.models);
         setSelectedModel(data.default_model);
 
@@ -230,23 +249,17 @@ export default function App() {
           localStorage.removeItem("dataagent-client-id");
         } catch {}
         setAuthRequired(Boolean(data.auth_required));
-        if (!data.auth_required) {
-          await loadWorkspaceData();
-          if (!active) return;
-          setUnlocked(true);
-        }
+        setUnlocked(!data.auth_required);
         setAuthChecked(true);
       } catch {
-        if (active) {
+        if (!controller.signal.aborted) {
           setStartupError(true);
           setAuthChecked(true);
         }
       }
     })();
-    return () => {
-      active = false;
-    };
-  }, [loadWorkspaceData]);
+    return () => controller.abort();
+  }, []);
 
   const handleVerifyAccess = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -257,6 +270,7 @@ export default function App() {
     try {
       const res = await fetch("/api/auth/verify", {
         headers: apiHeaders(undefined, trimmed),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
         setAuthError("访问口令不正确。");
@@ -264,7 +278,6 @@ export default function App() {
       }
       accessCode.current = trimmed;
       setAuthInput("");
-      await loadWorkspaceData(trimmed);
       setUnlocked(true);
     } catch {
       setAuthError("网络连接异常，请重试。");
@@ -281,6 +294,7 @@ export default function App() {
     setActiveSessionId(null);
     setTurns([]);
     setSessions([]);
+    setReplayCases([]);
     setAuthError("");
   };
 
@@ -290,7 +304,7 @@ export default function App() {
         const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
           method: "PUT",
           headers: apiHeaders({ "Content-Type": "application/json" }),
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           body: JSON.stringify({
             title,
             model,

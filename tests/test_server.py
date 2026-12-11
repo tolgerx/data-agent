@@ -89,6 +89,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["replay_count"], 1)
         self.assertEqual([m["id"] for m in body["models"]], ["deepseek-flash", "deepseek-v4-pro", "gemini-3.5-flash-lite"])
+        self.assertNotIn("set-cookie", resp.headers)
+
+        browser = TestClient(self.app, base_url="https://testserver")
+        startup_headers = {"X-DataAgent-Startup": "1", "Sec-Fetch-Site": "same-origin"}
+        startup = browser.get("/api/health", headers=startup_headers)
+        self.assertEqual(startup.status_code, 200)
+        cookie = startup.headers["set-cookie"]
+        self.assertTrue(cookie.startswith("__Host-dataagent-visitor="))
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=strict", cookie)
+        self.assertIn("Secure", cookie)
+        saved = browser.put("/api/sessions/first", json={"title": "首条会话"})
+        self.assertEqual(saved.status_code, 200)
+        self.assertNotIn("set-cookie", browser.get("/api/health", headers=startup_headers).headers)
+        self.assertEqual(browser.get("/api/sessions/first").status_code, 200)
 
         cat = self.client.get("/api/catalog")
         self.assertEqual(cat.status_code, 200)
@@ -308,6 +323,10 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(health.json()["auth_required"])
         self.assertNotIn("thesis-secret-2026", health.text)
 
+        startup_client = TestClient(app)
+        startup = startup_client.get("/api/health", headers={"X-DataAgent-Startup": "1"})
+        self.assertIn("set-cookie", startup.headers)
+        self.assertEqual(startup_client.get("/api/sessions").status_code, 401)
         self.assertEqual(client.get("/api/auth/verify").status_code, 401)
         self.assertEqual(client.get("/api/sessions", headers={"X-Access-Code": "wrong"}).status_code, 401)
 

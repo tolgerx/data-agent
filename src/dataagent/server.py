@@ -559,7 +559,7 @@ def create_app(
     app.add_middleware(_IpTrafficGuardMiddleware)
 
     @app.get("/api/health")
-    def health(response: Response) -> dict[str, Any]:
+    def health(request: Request, response: Response) -> dict[str, Any]:
         ready = True
         try:
             first_table = next(iter(catalog.tables)).replace('"', '""')
@@ -569,6 +569,8 @@ def create_app(
         except (QueryError, sqlite3.Error, StopIteration):
             ready = False
             response.status_code = 503
+        if ready and request.headers.get("X-DataAgent-Startup") == "1":
+            _visitor(request, response)
         models = list_models()
         available_ids = [item["id"] for item in models if item["available"]]
         replay_count = 0
