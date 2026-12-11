@@ -98,14 +98,20 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastToastRef = useRef<{ message: string; at: number } | null>(null);
 
   const showToast = useCallback((message: string) => {
     const clean = message.trim();
     if (!clean) return;
+    const now = Date.now();
+    if (lastToastRef.current?.message === clean && now - lastToastRef.current.at < 8000) {
+      return;
+    }
+    lastToastRef.current = { message: clean, at: now };
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    setToast({ id: Date.now(), message: clean });
+    setToast({ id: now, message: clean });
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
