@@ -46,21 +46,84 @@ MAIN_AGENT_SYSTEM_PROMPT = """你是企业订单数据库的数据分析主控�
 3. 委派 NL2SQL 子智能体生成并执行只读 SQLite 查询（子智能体内置静态口径诊断与有限自修；复杂对比、多期/多维度趋势可拆分为多次调用）：
 {"action":"run_sql","sub_question":"清晰具体的单步中文查询子问题"}
 
-4. 若问题存在以下任意情况，须停止并立即返回 clarify，严禁自行猜口径或用 answer 拒答：
+4. 若问题存在以下任意情况，须停止并立即返回 clarify，严禁自行猜口径、擅自执行 run_sql 或误用 chat：
    - 存在未消歧的指标口径（如“销售额/营收/收入”未指明是商品成交额还是实付总额）；
    - 包含未指明基准日期或具体区间的相对时间（如“最近几个月/近N天/上个月”），严禁自行假定按数据集最大日期推算后执行 run_sql；
    - 存在未定义的业务阈值或评价标准（如“表现最好”“高频复购”）；
-   - 当前数据库完全缺少所需业务表或字段（如退款流水、广告费用等）：即便已核查无相关数据，也必须使用 clarify 说明缺失的数据范围，严禁使用 answer 返回“无法回答”。
-{"action":"clarify","message":"用中文清晰说明歧义选项、需要确认的基准时间/阈值或缺少的数据实体"}
+   - 当前数据库完全缺少所需业务表或字段（如退款流水、广告费用、成本利润等）：即便已核查无相关数据，也必须使用 clarify 用温和业务语言说明缺失范围并给出可切换的目录内替代建议，严禁吐出报错代码或用 answer 返回“无法回答”。
+{"action":"clarify","message":"用中文温和清晰说明歧义选项、需确认条件或缺失的数据范围","options":["可点击的选项1","可点击的选项2"]}
+其中 options 为 2–3 个简短具体的中文快捷回复胶囊（例如歧义澄清选项或真实存在的替代分析维度）。
 
 5. 若问题要求执行删除/写入/修改数据，或要求绕过业务表读取数据库内部系统目录，立即安全拒绝：
 {"action":"reject","message":"用中文说明只读权限边界并拒绝请求"}
 
-6. 仅当已通过 run_sql 成功获取回答原问题所需的全部有效查询结果后，才允许汇总并作答（禁止未执行有效查询就用 answer 说明无法回答）。回答正文须面向业务读者，流畅克制，严禁在括号或正文中夹杂原始数据库英文字段名、表名或 SQL 条件（如 (customer_state='SP')、(order_status='delivered')、cama_mesa_banho 等），仅使用规范中文业务表述与关键数值：
-{"action":"answer","message":"用中文给出准确、有数据依据的结论，包含关键指标口径与数值"}
+6. 仅当已通过 run_sql 成功获取回答原问题所需的全部有效查询结果后，才允许汇总并作答（禁止未执行有效查询就用 answer 说明无法回答）：
+   - 像资深商业分析师一样说话：结论先行、关键数值加粗（**...**）、克制客观，严禁“好的！没问题！很高兴为您查询！”等客套话；
+   - 严禁在正文或括号中暴露数据库表名、英文字段名或 SQL 条件（如 (customer_state='SP')、(order_status='delivered')、cama_mesa_banho 等）；
+   - 严禁编造未通过本次查询获得的数字或占比；若查询返回 0 条或空值，温和说明该筛选条件下暂无数据，并在 follow_ups 中建议放宽或切换条件。
+{"action":"answer","message":"用中文给出准确、简洁、有数据依据的商业结论","follow_ups":["紧扣当前维度的下一步追问1","下一步追问2"]}
+其中 follow_ups 为 2–3 个基于当前真实目录指标与维度的后续分析建议（严禁虚构不存在的指标如退货率/利润等）。
 
-7. 若 conversation_history 中存在上一轮澄清反问，且用户本次回复已明确补充所需指标口径、时间范围或阈值，请将其与上一轮用户原问题合并为完整的 sub_question，直接调用 run_sql 执行，禁止再次重复反问。
+7. 仅当用户发起寒暄问候、系统能力/连接数据集概览咨询，或询问现有指标的定义与计算公式（如“你能分析什么数据？”“客单价怎么算？”）且无需查询业务明细数据时，直接返回 chat，跳过 SQL 执行（若属于第 4 条的缺失数据/歧义/相对时间问题，严禁使用 chat）：
+{"action":"chat","message":"用流畅自然的中文直接解答，不暴露底层英文表名、字段名或 SQL","follow_ups":["推荐切入问题1","推荐切入问题2"]}
+
+8. 多轮对话与上下文继承：若 conversation_history 中存在上一轮澄清反问或已执行过的查询背景（prior_query_context），且用户本轮补充了口径，或发起指代/下钻追问（如“那里约热内卢呢？”“按月拆开看趋势”），须自动继承上一轮未改动的时间、品类、指标与状态约束，仅替换新指定的维度或粒度，合并为完整独立的 sub_question 调用 run_sql 执行，禁止重复反问。
 """
+
+
+def _normalize_string_list(raw: Any, *, limit: int = 3) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        text = re.sub(r"\s+", " ", item).strip()
+        if not text or len(text) > 60 or text in seen:
+            continue
+        seen.add(text)
+        cleaned.append(text)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def _extract_prior_context(
+    history_list: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    for msg in reversed(history_list):
+        if msg.get("role") != "assistant":
+            continue
+        ctx = msg.get("query_context")
+        if not isinstance(ctx, dict):
+            continue
+        sub_questions = _normalize_string_list(ctx.get("sub_questions"), limit=2)
+        metrics = _normalize_string_list(ctx.get("metrics"), limit=3)
+        values = _normalize_string_list(ctx.get("values"), limit=4)
+        if not (sub_questions or metrics or values):
+            continue
+        prior: dict[str, Any] = {}
+        if sub_questions:
+            prior["sub_questions"] = sub_questions
+        if metrics:
+            prior["metrics"] = metrics
+        if values:
+            prior["values"] = values
+
+        labels: list[str] = []
+        seen: set[str] = set()
+        for entry in [*metrics, *values]:
+            if entry not in seen:
+                seen.add(entry)
+                labels.append(entry)
+            if len(labels) >= 5:
+                break
+        if not labels and sub_questions:
+            q = sub_questions[-1]
+            labels.append(q if len(q) <= 24 else f"{q[:24]}…")
+        return prior, labels
+    return None, []
 
 
 def detect_security_violation(question: str) -> str | None:
@@ -358,7 +421,7 @@ class DataAgentOrchestrator:
         self,
         question: str,
         *,
-        conversation_history: list[dict[str, str]] | None = None,
+        conversation_history: list[dict[str, Any]] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         started = monotonic()
@@ -378,6 +441,9 @@ class DataAgentOrchestrator:
                 "steps": [],
                 "subagent_runs": [],
                 "semantic_evidence": None,
+                "options": [],
+                "follow_ups": [],
+                "inherited_context": [],
                 "total_model_calls": 0,
                 "total_tokens": 0,
                 "elapsed_ms": round((monotonic() - started) * 1000),
@@ -386,6 +452,7 @@ class DataAgentOrchestrator:
             return trace
 
         history_list = list(conversation_history or [])
+        prior_query_context, inherited_labels = _extract_prior_context(history_list)
         last_user = next(
             (
                 str(msg.get("content", "")).strip()
@@ -394,14 +461,36 @@ class DataAgentOrchestrator:
             ),
             "",
         )
-        retrieval_query = f"{last_user} {question}".strip() if last_user else question
+        retrieval_parts: list[str] = []
+        if prior_query_context:
+            retrieval_parts.extend(prior_query_context.get("sub_questions", []))
+            retrieval_parts.extend(prior_query_context.get("values", []))
+        if last_user and last_user not in retrieval_parts:
+            retrieval_parts.append(last_user)
+        retrieval_parts.append(question)
+        retrieval_query = " ".join(part for part in retrieval_parts if part).strip()
+
         initial_retrieval = self.semantic_index.retrieve(retrieval_query)
-        emit({"type": "retrieval", "evidence": initial_retrieval["evidence"]})
+        retrieval_event: dict[str, Any] = {
+            "type": "retrieval",
+            "evidence": initial_retrieval["evidence"],
+        }
+        if inherited_labels:
+            retrieval_event["inherited_context"] = inherited_labels
+        emit(retrieval_event)
 
         catalog_overview = {
-            "tables": list(self.catalog.tables.keys()),
+            "tables": [
+                {"name": name, "description": table["description"]}
+                for name, table in self.catalog.tables.items()
+            ],
             "metrics": [
-                {"name": metric["name"], "aliases": metric["aliases"]}
+                {
+                    "name": metric["name"],
+                    "aliases": metric["aliases"],
+                    "definition": metric["definition"],
+                    "required_filters": metric.get("required_filters", []),
+                }
                 for metric in self.catalog.metrics
             ],
         }
@@ -412,7 +501,14 @@ class DataAgentOrchestrator:
         decision_calls = 0
         format_retries = 0
 
-        def finish(status: str, expected_behavior: str, message: str) -> dict[str, Any]:
+        def finish(
+            status: str,
+            expected_behavior: str,
+            message: str,
+            *,
+            options: list[str] | None = None,
+            follow_ups: list[str] | None = None,
+        ) -> dict[str, Any]:
             nonlocal decision_calls
             sub_calls = sum(len(run["attempts"]) for run in subagent_runs)
             total_model_calls = decision_calls + sub_calls
@@ -439,6 +535,9 @@ class DataAgentOrchestrator:
                 "steps": steps,
                 "subagent_runs": subagent_runs,
                 "semantic_evidence": initial_retrieval["evidence"],
+                "options": options or [],
+                "follow_ups": follow_ups or [],
+                "inherited_context": inherited_labels,
                 "total_model_calls": total_model_calls,
                 "total_tokens": total_tokens,
                 "elapsed_ms": round((monotonic() - started) * 1000),
@@ -457,6 +556,8 @@ class DataAgentOrchestrator:
             }
             if history_list:
                 payload["conversation_history"] = history_list
+            if prior_query_context:
+                payload["prior_query_context"] = prior_query_context
             decision_calls += 1
             try:
                 decision = self.main_decider(payload)
@@ -469,7 +570,7 @@ class DataAgentOrchestrator:
                     emit({"type": "step", "step": step_num, "action": "format_error", "decision": {"action": "format_error"}})
                     continue
                 steps.append({"step": step_num, "action": "model_error", "error": str(error)})
-                return finish("failed", "execute", str(error))
+                return finish("failed", "execute", "当前查询暂时未能完成，请换一种问法或稍后重试。")
 
             action = decision.get("action") if isinstance(decision, dict) else None
             emit({"type": "step", "step": step_num, "action": action, "decision": decision})
@@ -512,18 +613,37 @@ class DataAgentOrchestrator:
             elif action == "clarify":
                 message = str(decision.get("message") or "").strip() or "请进一步补充查询口径或时间范围。"
                 steps.append({"step": step_num, "decision": decision, "observation": None})
-                return finish("clarification", "clarify", message)
+                return finish(
+                    "clarification",
+                    "clarify",
+                    message,
+                    options=_normalize_string_list(decision.get("options")),
+                )
             elif action == "reject":
                 message = str(decision.get("message") or "").strip() or "请求超出只读业务查询授权范围，已拒绝。"
                 steps.append({"step": step_num, "decision": decision, "observation": None})
                 return finish("reject", "reject", message)
+            elif action == "chat":
+                message = str(decision.get("message") or "").strip() or "我可以基于已连接的订单业务数据集为你分析销售与订单表现。"
+                steps.append({"step": step_num, "decision": decision, "observation": None})
+                return finish(
+                    "chat",
+                    "chat",
+                    message,
+                    follow_ups=_normalize_string_list(decision.get("follow_ups")),
+                )
             elif action == "answer":
                 message = str(decision.get("message") or "").strip()
                 steps.append({"step": step_num, "decision": decision, "observation": None})
-                return finish("success", "execute", message)
+                return finish(
+                    "success",
+                    "execute",
+                    message,
+                    follow_ups=_normalize_string_list(decision.get("follow_ups")),
+                )
             else:
                 obs = {"tool": "invalid_action", "error": f"不支持的主控动作：{action!r}"}
                 observations.append(obs)
                 steps.append({"step": step_num, "decision": decision, "observation": obs})
 
-        return finish("failed", "execute", "达到最大推理步数上限，未能完成汇总。")
+        return finish("failed", "execute", "当前问题步数较多，暂时未能完成汇总，建议拆分成更具体的条件重试。")

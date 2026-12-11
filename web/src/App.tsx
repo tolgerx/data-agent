@@ -205,7 +205,29 @@ export default function App() {
 
     const history = turns
       .filter((t) => t.content.trim())
-      .map((t) => ({ role: t.role, content: t.content }));
+      .map((t) => {
+        if (t.role === "assistant" && (t.trace?.subagent_runs?.length ?? 0) > 0) {
+          const trace = t.trace!;
+          const subQuestions = trace.subagent_runs.map((r) => r.sub_question).slice(-2);
+          const metrics = (trace.semantic_evidence?.matched_metrics ?? [])
+            .map((m) => m.name)
+            .slice(0, 3);
+          const values = (trace.semantic_evidence?.value_hits ?? [])
+            .map((v) => v.alias || v.canonical_value)
+            .filter(Boolean)
+            .slice(0, 4);
+          return {
+            role: t.role,
+            content: t.content,
+            query_context: {
+              sub_questions: subQuestions,
+              metrics,
+              values,
+            },
+          };
+        }
+        return { role: t.role, content: t.content };
+      });
 
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
@@ -271,7 +293,14 @@ export default function App() {
 
           if (event.type === "retrieval") {
             const ev: RetrievalEvidence = event.evidence;
-            latestAssistant = { ...latestAssistant, liveRetrieval: ev };
+            const inherited: string[] = Array.isArray(event.inherited_context)
+              ? event.inherited_context
+              : [];
+            latestAssistant = {
+              ...latestAssistant,
+              liveRetrieval: ev,
+              inheritedContext: inherited,
+            };
             setTurns([...baseTurns, latestAssistant]);
           } else if (event.type === "step") {
             const stepItem: AgentStepRecord = {

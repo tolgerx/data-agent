@@ -5,6 +5,7 @@ import {
   BarChart2,
   Check,
   Copy,
+  CornerDownRight,
   Scale,
   ShieldAlert,
   TrendingUp,
@@ -104,13 +105,9 @@ export function ChatThread({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const latestTurn = turns[turns.length - 1];
-  const showAmountQuickReplies =
-    !isStreaming &&
-    latestTurn?.role === "assistant" &&
-    latestTurn.status === "clarification" &&
-    ((latestTurn.trace?.semantic_evidence?.ambiguity_hints?.length ?? 0) > 0 ||
-      (latestTurn.content.includes("商品成交额") && latestTurn.content.includes("实付总额")));
+  const hasAmountFallback = (turn: ChatTurn) =>
+    (turn.trace?.semantic_evidence?.ambiguity_hints?.length ?? 0) > 0 ||
+    (turn.content.includes("商品成交额") && turn.content.includes("实付总额"));
 
   if (turns.length === 0) {
     return (
@@ -207,7 +204,22 @@ export function ChatThread({
 
             const isReject = turn.status === "reject";
             const isClarify = turn.status === "clarification";
+            const isFailed = turn.status === "failed";
             const isLatest = idx === turns.length - 1;
+            const clarifyOptions =
+              !isStreaming && isLatest && isClarify
+                ? (turn.trace?.options?.length ?? 0) > 0
+                  ? turn.trace!.options!
+                  : hasAmountFallback(turn)
+                    ? ["按商品成交额", "按已交付实付总额"]
+                    : []
+                : [];
+            const followUps =
+              !isStreaming &&
+              isLatest &&
+              (turn.status === "success" || turn.status === "chat")
+                ? (turn.trace?.follow_ups ?? [])
+                : [];
 
             return (
               <motion.article
@@ -222,11 +234,15 @@ export function ChatThread({
                   style={
                     isReject
                       ? { background: "var(--danger-soft)", color: "var(--danger)" }
-                      : { color: "var(--text)" }
+                      : isFailed
+                        ? { background: "var(--surface-muted)", color: "var(--text-muted)" }
+                        : { color: "var(--text)" }
                   }
                 >
                   {isReject ? (
                     <ShieldAlert className="h-4 w-4" />
+                  ) : isFailed ? (
+                    <AlertCircle className="h-4 w-4" />
                   ) : (
                     <BrandMark size={20} thinking={turn.status === "streaming"} />
                   )}
@@ -258,36 +274,44 @@ export function ChatThread({
 
                   {turn.content && (
                     <div
-                      className={isReject ? "rounded-2xl border px-4 py-3" : ""}
+                      className={
+                        isReject
+                          ? "rounded-2xl border px-4 py-3"
+                          : isFailed
+                            ? "rounded-xl border px-4 py-3"
+                            : ""
+                      }
                       style={
                         isReject
                           ? { background: "var(--danger-soft)", borderColor: "var(--danger)" }
-                          : undefined
+                          : isFailed
+                            ? { background: "var(--surface)", borderColor: "var(--border)" }
+                            : undefined
                       }
                     >
                       <MarkdownContent content={turn.content} />
                     </div>
                   )}
 
-                  {isLatest && showAmountQuickReplies && (
+                  {clarifyOptions.length > 0 && (
                     <motion.div
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.2 }}
                       className="mt-3 flex flex-wrap gap-2"
                     >
-                      {["按商品成交额", "按已交付实付总额"].map((reply) => (
+                      {clarifyOptions.map((reply) => (
                         <motion.button
                           key={reply}
                           type="button"
                           whileHover={{ scale: 1.02 }}
                           whileTap={{ scale: 0.97 }}
                           onClick={() => onSend(reply)}
-                          className="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:opacity-90"
+                          className="rounded-full border px-3.5 py-1.5 text-xs font-normal transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                           style={{
-                            background: "var(--accent-soft)",
-                            borderColor: "var(--accent)",
-                            color: "var(--accent)",
+                            background: "var(--surface-elevated)",
+                            borderColor: "var(--border)",
+                            color: "var(--text-secondary)",
                           }}
                         >
                           {reply}
@@ -316,6 +340,34 @@ export function ChatThread({
                         </span>
                       ) : null}
                     </div>
+                  )}
+
+                  {followUps.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="mt-3 space-y-0.5 border-t pt-2.5"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      {followUps.map((nextQ) => (
+                        <button
+                          key={nextQ}
+                          type="button"
+                          onClick={() => onSend(nextQ)}
+                          className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-normal transition-colors hover:bg-[var(--sidebar-hover)]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <CornerDownRight
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent)]"
+                            strokeWidth={1.5}
+                          />
+                          <span className="transition-colors group-hover:text-[var(--text)]">
+                            {nextQ}
+                          </span>
+                        </button>
+                      ))}
+                    </motion.div>
                   )}
                 </div>
               </motion.article>

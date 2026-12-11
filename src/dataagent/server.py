@@ -71,7 +71,7 @@ _MODEL_SPECS = (
 class ChatStreamRequest(BaseModel):
     message: str
     model: str | None = None
-    history: list[dict[str, str]] = Field(default_factory=list)
+    history: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SessionUpsertRequest(BaseModel):
@@ -496,11 +496,8 @@ def create_app(
                         )
                     except OSError:
                         pass
-                except Exception as exc:  # noqa: BLE001
-                    msg = str(exc)
-                    if api_key and api_key in msg:
-                        msg = msg.replace(api_key, "<REDACTED>")
-                    push({"type": "error", "message": msg or "请求执行失败。"})
+                except Exception:  # noqa: BLE001
+                    push({"type": "error", "message": "当前查询暂时未能完成，请稍后重试或调整提问方式。"})
                 finally:
                     loop.call_soon_threadsafe(queue.put_nowait, None)
 

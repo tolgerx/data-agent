@@ -45,10 +45,15 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
 
   const retrieval = turn.trace?.semantic_evidence ?? turn.liveRetrieval ?? null;
   const subruns = turn.trace?.subagent_runs ?? turn.liveSubagents ?? [];
+  const inherited = turn.trace?.inherited_context ?? turn.inheritedContext ?? [];
   const repairCount = subruns.filter((s) => s.attempts.length > 1).length;
   const durationLabel = formatDuration(turn.trace?.elapsed_ms);
 
-  if (!isStreaming && turn.steps.length === 0 && !retrieval) {
+  if (turn.status === "chat") {
+    return null;
+  }
+
+  if (!isStreaming && turn.steps.length === 0 && !retrieval && inherited.length === 0) {
     return null;
   }
 
@@ -131,6 +136,23 @@ export function ThinkingAccordion({ turn }: { turn: ChatTurn }) {
                 color: "var(--text-log)",
               }}
             >
+              {inherited.length > 0 && (
+                <div className="space-y-1.5">
+                  <div>继承上下文</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {inherited.map((item) => (
+                      <span
+                        key={item}
+                        className="rounded-md px-2 py-0.5 text-xs"
+                        style={{ background: "var(--pill-bg)", color: "var(--text-log)" }}
+                      >
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {turn.steps.length > 0 && (
                 <ul className="space-y-1">
                   {turn.steps.map((st) => {

@@ -82,12 +82,15 @@ export interface AgentStepRecord {
 export interface AgentTrace {
   id?: string;
   question: string;
-  status: "success" | "clarification" | "reject" | "failed";
+  status: "success" | "clarification" | "reject" | "chat" | "failed";
   expected_behavior: string;
   message: string;
   steps: AgentStepRecord[];
   subagent_runs: SubagentRun[];
   semantic_evidence: RetrievalEvidence | null;
+  options?: string[];
+  follow_ups?: string[];
+  inherited_context?: string[];
   total_model_calls: number;
   total_tokens: number | null;
   elapsed_ms: number;
@@ -106,12 +109,13 @@ export interface ChatTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
-  status?: "streaming" | "success" | "clarification" | "reject" | "failed";
+  status?: "streaming" | "success" | "clarification" | "reject" | "chat" | "failed";
   isReplay?: boolean;
   steps: AgentStepRecord[];
   trace?: AgentTrace;
   liveRetrieval?: RetrievalEvidence | null;
   liveSubagents?: SubagentRun[];
+  inheritedContext?: string[];
 }
 
 export interface SessionSummary {

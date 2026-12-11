@@ -166,8 +166,15 @@ export function InlineArtifactCard({
   };
 
   const res = activeSubrun?.result ?? null;
-  const isSingleRowKpi = Boolean(res && res.rows.length === 1 && res.columns.length <= 4);
-  const showTable = Boolean(res && !isSingleRowKpi);
+  const isEmptyResult = Boolean(
+    res &&
+      (res.rows.length === 0 ||
+        (res.rows.length === 1 && res.rows[0].every((v) => v === null || v === "")))
+  );
+  const isSingleRowKpi = Boolean(
+    res && !isEmptyResult && res.rows.length === 1 && res.columns.length <= 4
+  );
+  const showTable = Boolean(res && !isEmptyResult && !isSingleRowKpi);
   const gradPrefix = `${turnId.replace(/[^A-Za-z0-9_-]/g, "")}-${safeSubIdx}`;
   const diagStatus = activeSubrun?.diagnostic?.status;
   const attemptCount = activeSubrun?.attempts.length ?? 0;
@@ -214,7 +221,13 @@ export function InlineArtifactCard({
       )}
 
       {/* Pure Result Content directly on white card */}
-      {res && (
+      {res && isEmptyResult && (
+        <div className="px-5 py-4 text-xs" style={{ color: "var(--text-muted)" }}>
+          当前筛选条件下暂无匹配数据
+        </div>
+      )}
+
+      {res && !isEmptyResult && (
         <div className="space-y-4 px-5 py-4">
           {isSingleRowKpi && (
             <div

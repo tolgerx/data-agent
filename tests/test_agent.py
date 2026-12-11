@@ -334,3 +334,95 @@ class AgentOrchestratorTests(unittest.TestCase):
         hits = {(h["table"], h["column"], h["canonical_value"]) for h in trace["semantic_evidence"]["value_hits"]}
         self.assertIn(("customers", "customer_state", "SP"), hits)
         self.assertEqual([e["type"] for e in events], ["retrieval", "step", "subagent", "step", "done"])
+
+    def test_chat_action_dynamic_options_followups_and_inherited_context(self):
+        forbid_sql = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("chat/clarify must not run SQL"))
+
+        # 1. Zero-SQL chat action for meta / metric-definition questions
+        chat_orchestrator = DataAgentOrchestrator(
+            db_path=self.db,
+            catalog=self.catalog,
+            executor=self.executor,
+            main_decider=lambda _payload: {
+                "action": "chat",
+                "message": "客单价指已交付订单的平均每单商品成交额。",
+                "follow_ups": ["查看 2017 年各州客单价对比", "查看 2017 年客单价季度趋势", "查看 2017 年各州客单价对比"],
+            },
+            sql_generator=forbid_sql,
+            semantic_index=self.index,
+        )
+        chat_trace = chat_orchestrator.run("客单价怎么算？")
+        self.assertEqual(chat_trace["status"], "chat")
+        self.assertEqual(chat_trace["subagent_runs"], [])
+        self.assertEqual(
+            chat_trace["follow_ups"],
+            ["查看 2017 年各州客单价对比", "查看 2017 年客单价季度趋势"],
+        )
+
+        # 2. Dynamic clarify options
+        clarify_orchestrator = DataAgentOrchestrator(
+            db_path=self.db,
+            catalog=self.catalog,
+            executor=self.executor,
+            main_decider=lambda _payload: {
+                "action": "clarify",
+                "message": "请问您想按哪种时间范围查看？",
+                "options": ["2017 年全年", "2018 年上半年", "2017 年第四季度"],
+            },
+            sql_generator=forbid_sql,
+            semantic_index=self.index,
+        )
+        clarify_trace = clarify_orchestrator.run("帮我看看近期销售情况")
+        self.assertEqual(clarify_trace["status"], "clarification")
+        self.assertEqual(clarify_trace["options"], ["2017 年全年", "2018 年上半年", "2017 年第四季度"])
+
+        # 3. Analytical follow-up inherits prior_query_context & emits inherited_context
+        seen_payloads = []
+        followup_decisions = [
+            {"action": "run_sql", "sub_question": "统计2017年里约热内卢州已交付订单的商品成交额"},
+            {
+                "action": "answer",
+                "message": "2017 年里约热内卢州商品成交额为 **100.00** BRL。",
+                "follow_ups": ["对比圣保罗州与里约热内卢州", "按季度查看变化趋势"],
+            },
+        ]
+        sql = (
+            "SELECT ROUND(COALESCE(SUM(oi.price), 0), 2) AS gmv "
+            "FROM orders o JOIN customers c ON c.customer_id = o.customer_id "
+            "LEFT JOIN order_items oi ON oi.order_id = o.order_id "
+            "WHERE o.order_status = 'delivered'"
+        )
+        followup_orchestrator = DataAgentOrchestrator(
+            db_path=self.db,
+            catalog=self.catalog,
+            executor=self.executor,
+            main_decider=lambda p: (seen_payloads.append(p), followup_decisions.pop(0))[1],
+            sql_generator=lambda *_args, **_kwargs: {"action": "sql", "sql": sql},
+            semantic_index=self.index,
+        )
+        history = [
+            {"role": "user", "content": "2017 年圣保罗州商品成交额是多少？"},
+            {
+                "role": "assistant",
+                "content": "2017 年圣保罗州商品成交额为 100.00 BRL。",
+                "query_context": {
+                    "sub_questions": ["统计2017年圣保罗州已交付订单的商品成交额"],
+                    "metrics": ["商品成交额"],
+                    "values": ["2017 年", "圣保罗州"],
+                },
+            },
+        ]
+        events = []
+        followup_trace = followup_orchestrator.run(
+            "那里约热内卢呢？",
+            conversation_history=history,
+            on_event=events.append,
+        )
+        self.assertEqual(followup_trace["status"], "success")
+        self.assertEqual(followup_trace["inherited_context"], ["商品成交额", "2017 年", "圣保罗州"])
+        self.assertEqual(events[0]["inherited_context"], ["商品成交额", "2017 年", "圣保罗州"])
+        self.assertIn("prior_query_context", seen_payloads[0])
+        self.assertEqual(
+            followup_trace["follow_ups"],
+            ["对比圣保罗州与里约热内卢州", "按季度查看变化趋势"],
+        )
