@@ -123,7 +123,7 @@ export function ChatThread({
         >
           <div className="flex flex-col items-center gap-3">
             <div style={{ color: "var(--text)" }}>
-              <BrandMark size={28} />
+              <BrandMark size={38} />
             </div>
             <h1 className="text-center text-[24px] font-normal tracking-tight sm:text-[26px]">
               今天想分析什么数据？
