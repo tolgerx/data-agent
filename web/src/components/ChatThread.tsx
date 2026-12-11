@@ -156,7 +156,7 @@ export function ChatThread({
                   whileHover={{ y: -1 }}
                   whileTap={{ scale: 0.99 }}
                   onClick={() => onSend(item.text)}
-                  className="group flex items-start gap-2.5 rounded-[10px] bg-[var(--surface)] px-4 py-3 text-left transition-colors duration-150 hover:bg-[var(--sidebar-hover)]"
+                  className="group flex items-start gap-2.5 rounded-[10px] bg-transparent px-4 py-3 text-left transition-colors duration-150 hover:bg-[var(--sidebar-hover)]"
                 >
                   <Icon
                     className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--accent)]"
