@@ -186,3 +186,48 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.put("/api/sessions/..secret", json={"title": "x"}).status_code, 400)
         self.assertEqual(self.client.get("/api/sessions/missing_sess").status_code, 404)
         self.assertEqual(self.client.delete("/api/sessions/missing_sess").status_code, 404)
+
+    def test_session_ai_title_generation_and_guards(self):
+        seen_calls = []
+
+        def fake_title_gen(question, answer, spec):
+            seen_calls.append((question, answer, spec["id"]))
+            return "「2018 上半年 SP 与 RJ 客单价对比」\n说明：多指标比较"
+
+        app = create_app(
+            self.db,
+            OLIST_CATALOG,
+            env_file=self.env_file,
+            cases_path=self.cases_file,
+            replay_dir=self.replay_dir,
+            static_dir=self.root / "missing_static",
+            runs_dir=self.root / "runs",
+            sessions_dir=self.root / "sessions",
+            title_generator=fake_title_gen,
+        )
+        client = TestClient(app)
+
+        put_resp = client.put(
+            "/api/sessions/sess_title",
+            json={
+                "title": "请分别统计 2018 年上半年圣保罗州与里约热内卢州...",
+                "model": "deepseek-flash",
+                "turns": [
+                    {"id": "u-1", "role": "user", "content": "对比 SP 与 RJ 上半年客单价", "steps": []},
+                    {"id": "a-1", "role": "assistant", "content": "RJ 客单价更高。", "status": "success", "steps": []},
+                ],
+            },
+        )
+        self.assertEqual(put_resp.status_code, 200)
+
+        title_resp = client.post("/api/sessions/sess_title/title", json={})
+        self.assertEqual(title_resp.status_code, 200)
+        self.assertEqual(title_resp.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+        self.assertEqual(seen_calls[0][2], "deepseek-flash")
+
+        persisted = client.get("/api/sessions/sess_title")
+        self.assertEqual(persisted.status_code, 200)
+        self.assertEqual(persisted.json()["title"], "2018 上半年 SP 与 RJ 客单价对比")
+
+        self.assertEqual(client.post("/api/sessions/..secret/title", json={}).status_code, 400)
+        self.assertEqual(client.post("/api/sessions/missing_sess/title", json={}).status_code, 404)

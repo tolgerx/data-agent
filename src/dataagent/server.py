@@ -85,6 +85,70 @@ class SessionRenameRequest(BaseModel):
     title: str
 
 
+class SessionTitleRequest(BaseModel):
+    question: str = ""
+    answer: str = ""
+    model: str | None = None
+
+
+def _clean_generated_title(raw: str, fallback: str) -> str:
+    def _normalize(text: str) -> str:
+        first_line = ""
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped:
+                first_line = stripped
+                break
+        cleaned = re.sub(r"^(?:标题|title)\s*[：:]\s*", "", first_line, flags=re.IGNORECASE)
+        cleaned = cleaned.strip().strip("\"'“”‘’《》【】「」*#`")
+        cleaned = cleaned.rstrip("。？！?!.,，；;：:").strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        return cleaned[:24].strip()
+
+    candidate = _normalize(raw)
+    if candidate:
+        return candidate
+    fb = _normalize(fallback)
+    return fb or "新建会话"
+
+
+def _generate_title_via_llm(
+    spec: dict[str, Any],
+    api_key: str,
+    base_url: str,
+    question: str,
+    answer: str,
+    *,
+    timeout: float = 15.0,
+) -> str:
+    snippet = f"用户问题：{question.strip()}"
+    if answer.strip():
+        snippet += f"\n回答摘要：{answer.strip()[:240]}"
+
+    kwargs: dict[str, Any] = {
+        "model": spec["id"],
+        "messages": [
+            {
+                "role": "system",
+                "content": "请根据用户的业务数据提问，生成一个简短、清晰的中文会话标题（不超过14个汉字，不加引号、标点或前缀）。只输出标题文本。",
+            },
+            {"role": "user", "content": snippet},
+        ],
+        "max_tokens": 40,
+    }
+    if spec.get("temperature") is not None:
+        kwargs["temperature"] = spec["temperature"]
+    if spec.get("disable_thinking"):
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+    if spec.get("reasoning_effort"):
+        kwargs["reasoning_effort"] = spec["reasoning_effort"]
+
+    with OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=timeout) as client:
+        resp = client.chat.completions.create(**kwargs)
+    content = resp.choices[0].message.content if resp.choices else ""
+    return content or ""
+
+
 def _session_summary(data: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": data.get("id", ""),
@@ -134,6 +198,7 @@ def create_app(
     query_timeout: float = 10.0,
     request_timeout: float = 60.0,
     orchestrator_factory=None,
+    title_generator=None,
 ) -> FastAPI:
     catalog = Catalog.load(catalog_path)
     semantic_index = SemanticIndex(catalog, db_path)
@@ -301,6 +366,49 @@ def create_app(
             raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
         session_path.unlink()
         return {"status": "deleted", "id": session_id}
+
+    @app.post("/api/sessions/{session_id}/title")
+    def generate_session_title(session_id: str, request: SessionTitleRequest) -> dict[str, Any]:
+        if not _SAFE_ID_RE.fullmatch(session_id):
+            raise HTTPException(status_code=400, detail="无效的会话 ID。")
+        session_path = sessions_dir / f"{session_id}.json"
+        if not session_path.is_file():
+            raise HTTPException(status_code=404, detail="未找到对应的会话记录。")
+
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+        turns = data.get("turns", []) if isinstance(data.get("turns"), list) else []
+        question = request.question.strip() or next(
+            (str(t.get("content", "")).strip() for t in turns if t.get("role") == "user" and str(t.get("content", "")).strip()),
+            "",
+        )
+        answer = request.answer.strip() or next(
+            (str(t.get("content", "")).strip() for t in turns if t.get("role") == "assistant" and str(t.get("content", "")).strip()),
+            "",
+        )
+        model_id = request.model or data.get("model") or _MODEL_SPECS[0]["id"]
+        spec = spec_by_id.get(model_id, _MODEL_SPECS[0])
+
+        raw_title = ""
+        if question:
+            if title_generator is not None:
+                try:
+                    raw_title = str(title_generator(question, answer, spec) or "")
+                except Exception:  # noqa: BLE001
+                    raw_title = ""
+            else:
+                env_values = _load_env_file(env_file)
+                api_key = _resolve_setting(spec["api_key_env"], env_values)
+                base_url = _resolve_setting(spec["base_url_env"], env_values, spec["default_base_url"])
+                if api_key and base_url:
+                    try:
+                        raw_title = _generate_title_via_llm(spec, api_key, base_url, question, answer)
+                    except Exception:  # noqa: BLE001
+                        raw_title = ""
+
+        data["title"] = _clean_generated_title(raw_title, question or str(data.get("title", "新建会话")))
+        data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        session_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return _session_summary(data)
 
     @app.post("/api/chat/stream")
     async def chat_stream(request: ChatStreamRequest):

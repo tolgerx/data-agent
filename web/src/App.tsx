@@ -197,6 +197,7 @@ export default function App() {
     if (isStreaming) return;
 
     const existingSession = sessions.find((s) => s.id === activeSessionId);
+    const isNewSession = !existingSession;
     const targetSessionId = activeSessionId ?? `sess_${Date.now()}`;
     const targetTitle = existingSession
       ? existingSession.title
@@ -320,6 +321,21 @@ export default function App() {
     } finally {
       setIsStreaming(false);
       await persistSession(targetSessionId, targetTitle, [...baseTurns, latestAssistant], selectedModel);
+      if (isNewSession && text.trim()) {
+        fetch(`/api/sessions/${encodeURIComponent(targetSessionId)}/title`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: text,
+            answer: latestAssistant.content,
+            model: selectedModel,
+          }),
+        })
+          .then((res) => {
+            if (res.ok) return refreshSessions();
+          })
+          .catch(() => {});
+      }
     }
   };
 

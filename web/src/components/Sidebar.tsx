@@ -5,8 +5,7 @@ import {
   Moon,
   PanelLeftClose,
   Pencil,
-  Sparkles,
-  SquarePen,
+  Plus,
   Sun,
   Trash2,
 } from "lucide-react";
@@ -102,16 +101,8 @@ function SidebarContent({
         color: "var(--text)",
       }}
     >
-      <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-flex h-6 w-6 items-center justify-center rounded-lg"
-            style={{ background: "var(--brand)", color: "#ffffff" }}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-          </span>
-          <span className="text-[15px] font-semibold tracking-tight">DataAgent</span>
-        </div>
+      <div className="flex h-12 shrink-0 items-center justify-between px-4">
+        <span className="text-[17px] font-semibold tracking-tight">DataAgent</span>
 
         <button
           type="button"
@@ -124,20 +115,16 @@ function SidebarContent({
         </button>
       </div>
 
-      <div className="px-3 pb-2.5 pt-1">
+      <div className="px-2.5 pb-2 pt-0.5">
         <button
           type="button"
           disabled={disabled}
           onClick={onNewChat}
-          className="flex h-9 w-full items-center gap-2 rounded-xl border px-3 text-[13px] font-medium shadow-2xs transition-colors hover:bg-[var(--surface)] disabled:opacity-50"
-          style={{
-            background: "var(--surface-elevated)",
-            borderColor: "var(--border)",
-            color: "var(--text)",
-          }}
+          className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
+          style={{ color: "var(--text)" }}
         >
-          <SquarePen className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
-          <span>新对话</span>
+          <Plus className="h-4 w-4 shrink-0" style={{ color: "var(--text-muted)" }} />
+          <span>新建会话</span>
         </button>
       </div>
 
