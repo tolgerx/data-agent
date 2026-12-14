@@ -10,6 +10,7 @@
 
 **真实事实依据（Source of Truth）**：
 - 实验契约与口径卡：[docs/experiment_spec.md](docs/experiment_spec.md)、[docs/metric_cards.md](docs/metric_cards.md)、[docs/roadmap.md](docs/roadmap.md)
+- **中期封版与 `v2` 演进规划**：[docs/milestone_midterm_and_v2_roadmap.md](docs/milestone_midterm_and_v2_roadmap.md)（`v1` 冻结基线、已暴露短板与 2027 春季 `v2` 升级路线）
 - 上游框架复用边界：[docs/dataagent_upstream.md](docs/dataagent_upstream.md)
 - **正式盲测定稿数据（主论文依据）**：[experiments/results/benchmark_v1_test_evaluation.md](experiments/results/benchmark_v1_test_evaluation.md)（72 题 `test` + 34 题边界复核 + 16 题行为盲测，含全三档模型 `3×` 重复与误拦/行为归因）
 - 开发集与 Agent 阶段报告：[experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md](experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md)、[experiments/results/phase3_agent_dev_evaluation.md](experiments/results/phase3_agent_dev_evaluation.md)
