@@ -58,3 +58,6 @@ Thumbs.db
 *.fls
 *.synctex.gz
 *.toc
+thesis/overleaf-project/
+thesis/.defense-work/
+thesis/proposal-defense/
