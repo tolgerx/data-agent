@@ -130,4 +130,4 @@ Web 演示使用 `LLM_API_KEY` 调用 DeepSeek V4.1-Flash，可配置 `LLM_BASE_
 ## 参考资料与致谢
 
 - 教学原型参考：[项目十五：DataAgent 企业级语义问数助手](https://datascale-ai.github.io/data_engineering_book/part14/p15_dataagent_semantic_nl2sql_agent/)
-- 实验设计契约与参考文献详见 [`docs/experiment_spec.md`](docs/experiment_spec.md) 与 [`docs/references.md`](docs/references.md)。
+- 实验设计契约、指标口径与上游复用边界详见 [`docs/experiment_spec.md`](docs/experiment_spec.md)、[`docs/metric_cards.md`](docs/metric_cards.md) 与 [`docs/dataagent_upstream.md`](docs/dataagent_upstream.md)。
