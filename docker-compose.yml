@@ -31,6 +31,9 @@ services:
       - ./workspace:/app/workspace:ro
       - dataagent_state:/app/state
       - ./.env:/app/.env:ro
+    networks:
+      - default
+      - web_proxy
     logging:
       driver: json-file
       options:
@@ -49,34 +52,9 @@ services:
       retries: 3
       start_period: 15s
 
-  caddy:
-    image: caddy:2-alpine
-    container_name: dataagent-caddy
-    restart: unless-stopped
-    depends_on:
-      - dataagent
-    cpus: "0.5"
-    mem_limit: "512m"
-    pids_limit: 128
-    security_opt:
-      - "no-new-privileges:true"
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      - DOMAIN=${DOMAIN:-data-agent.olgerx.dev}
-      - TZ=${TZ:-Asia/Shanghai}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+networks:
+  web_proxy:
+    external: true
 
 volumes:
   dataagent_state:
-  caddy_data:
-  caddy_config:

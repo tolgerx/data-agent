@@ -56,4 +56,4 @@
    - 全站最高字重为 `500`（禁用 `600`/`700`），禁用 `Sparkles` 图标，不展示“上下文裁剪率”。
 5. **线上部署运维（`https://data-agent.olgerx.dev`）**：
    - 详细步骤与排障见 [.agents/skills/oracle-vps-deploy/SKILL.md](.agents/skills/oracle-vps-deploy/SKILL.md)；热更新在推送 `main` 后执行 `ssh -o BatchMode=yes osaka-arm "cd ~/dataagent && bash deploy/update.sh"`。
-   - 严禁修改或删除 OCI 安全列表既有 `8443` 等规则；严禁在 `deploy/Caddyfile` 对 `/api/chat/stream` 启用压缩缓冲。
+   - 严禁修改或删除 OCI 安全列表既有 `8443` 等规则；严禁在 `~/gateway/conf/sites/data-agent.caddy`（及参考模板 `deploy/Caddyfile`）对 `/api/chat/stream` 启用压缩缓冲。

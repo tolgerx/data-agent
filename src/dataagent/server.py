@@ -1049,4 +1049,18 @@ def create_app(
         def serve_index():
             return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
+        for _fav_name, _fav_mime in (
+            ("favicon.svg", "image/svg+xml"),
+            ("favicon-32x32.png", "image/png"),
+            ("favicon.ico", "image/x-icon"),
+            ("apple-touch-icon.png", "image/png"),
+        ):
+            _fav_path = static_dir / _fav_name
+            if _fav_path.is_file():
+                def _make_fav_handler(p: Path, mt: str):
+                    def _serve_fav():
+                        return FileResponse(p, media_type=mt, headers={"Cache-Control": "public, max-age=86400"})
+                    return _serve_fav
+                app.add_api_route(f"/{_fav_name}", _make_fav_handler(_fav_path, _fav_mime), methods=["GET"])
+
     return app

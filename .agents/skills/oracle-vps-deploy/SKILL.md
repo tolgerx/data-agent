@@ -16,7 +16,7 @@ Runbook for managing the production DataAgent deployment (`https://data-agent.ol
 Repository deployment files:
 - [`docker-compose.yml`](../../../docker-compose.yml)
 - [`Dockerfile`](../../../Dockerfile)
-- [`deploy/Caddyfile`](../../../deploy/Caddyfile)
+- Shared gateway config on VPS: `~/gateway/conf/sites/data-agent.caddy` (`gateway-caddy` container)
 - [`deploy/update.sh`](../../../deploy/update.sh)
 - [`docs/deploy_oracle_vps.md`](../../../docs/deploy_oracle_vps.md)
 
@@ -25,13 +25,13 @@ Repository deployment files:
 ## Architecture & Safety Guardrails
 
 - **Service topology**:
-  - `caddy` (`caddy:2-alpine`, native `linux/arm64`) binds host `80:80` and `443:443`, issues/renews TLS certs for `${DOMAIN:-data-agent.olgerx.dev}`, and persists certs in Docker named volumes `caddy_data` and `caddy_config`.
-  - `dataagent` exposes port `8765` only inside the Docker bridge network (`expose: ["8765"]`) — zero host port exposure.
+  - Global reverse proxy `gateway-caddy` runs independently in `~/gateway/` (directory mount `./conf:/etc/caddy:ro`, route file `~/gateway/conf/sites/data-agent.caddy`, external TLS volumes `dataagent_caddy_data` and `dataagent_caddy_config`).
+  - `dataagent` joins external network `web_proxy` (plus project `default`) and exposes port `8765` only inside Docker (`expose: ["8765"]`) — zero host port exposure.
   - Persistent bind mounts on `osaka-arm`: `./data:/app/data:ro`, `./workspace:/app/workspace`, `./.env:/app/.env:ro`.
 - **Mandatory guardrails**:
   1. **Never remove or alter existing OCI Security List rules** (especially port `8443`, which is reserved on the host/cloud firewall for another service).
   2. **Never print, echo, log, or commit** `.env` values, API keys, or `DEMO_ACCESS_CODE`. When checking `.env` on local or remote hosts, inspect key names only (`cut -d= -f1`).
-  3. **Never put `encode zstd gzip` at the Caddy site root or on `@sse`**. Keep compression inside the non-SSE `handle` block in `deploy/Caddyfile`, and keep `flush_interval -1` on `/api/chat/stream` so SSE chunks flush unbuffered.
+  3. **Never put `encode zstd gzip` at the Caddy site root or on `@sse`**. Keep compression inside the non-SSE `handle` block in `~/gateway/conf/sites/data-agent.caddy`, and keep `flush_interval -1` on `/api/chat/stream` so SSE chunks flush unbuffered.
   4. **Never pass Windows CRLF (`\r\n`) or PowerShell heredocs into remote `.env`**. Always strip `\r` and append via single-line `printf`.
   5. Keep `data/olist.sqlite`, `.env`, and `workspace/sessions/` gitignored.
 
@@ -45,7 +45,7 @@ Ensure local changes are committed, fast-forward merged to `main`, and pushed to
 ssh -o BatchMode=yes osaka-arm "cd ~/dataagent && bash deploy/update.sh"
 ```
 
-`deploy/update.sh` runs `git pull --ff-only`, `docker compose up -d --build --remove-orphans`, reloads Caddy if config changed, and prunes dangling images while keeping `data/`, `workspace/`, `.env`, and `caddy_data` intact.
+`deploy/update.sh` runs `git pull --ff-only`, builds and switches `dataagent` with rollback protection while keeping `data/`, `workspace/`, `.env`, and `dataagent_state` intact (the global Caddy gateway is managed separately in `~/gateway/`).
 
 ---
 
@@ -123,10 +123,10 @@ Run after any deploy, `.env` change, or Caddyfile edit:
 1. **Container health & TLS logs**:
 
 ```powershell
-ssh -o BatchMode=yes osaka-arm "cd ~/dataagent && docker compose ps && docker compose logs --tail=30 caddy && docker compose logs --tail=20 dataagent"
+ssh -o BatchMode=yes osaka-arm "cd ~/dataagent && docker compose ps && docker logs --tail=30 gateway-caddy && docker compose logs --tail=20 dataagent"
 ```
 
-Expect `dataagent` `Up ... (healthy)`, `dataagent-caddy` `Up`, and Caddy holding/obtaining the `data-agent.olgerx.dev` cert.
+Expect `dataagent` `Up ... (healthy)`, `gateway-caddy` `Up`, and Caddy holding/obtaining the `data-agent.olgerx.dev` cert.
 
 2. **Public HTTPS endpoints** (from Windows PowerShell — note `curl.exe -sS -D - -o NUL` uses `GET`, because FastAPI's static `/` route returns `405` on `HEAD`):
 
@@ -155,6 +155,6 @@ Verify:
 
 ## 6. Quick Troubleshooting
 
-- **Caddy fails TLS issuance**: Confirm `getent ahosts data-agent.olgerx.dev` resolves to the VPS IP and `sudo ss -tlnp | grep -E ':80\b|:443\b'` shows only Caddy (no stale nginx/apache); inspect `docker compose logs --tail=60 caddy`.
+- **Caddy fails TLS issuance**: Confirm `getent ahosts data-agent.olgerx.dev` resolves to the VPS IP and `sudo ss -tlnp | grep -E ':80\b|:443\b'` shows only Caddy (no stale nginx/apache); inspect `docker logs --tail=60 gateway-caddy` (reload with `docker exec gateway-caddy caddy reload --config /etc/caddy/Caddyfile`).
 - **Caddy fails to parse domain or `.env`**: Check `DOMAIN` key has no `\r` (`ssh osaka-arm "python3 -c 'print(any(b\"\\r\" in open(\"/home/ubuntu/dataagent/.env\",\"rb\").read() for _ in [0]))'"`).
 - **Live log tailing**: `ssh osaka-arm "cd ~/dataagent && docker compose logs -f --tail=50"`
