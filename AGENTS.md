@@ -1,6 +1,6 @@
 # 项目协作与论文撰写指南（AGENTS.md）
 
-本文件为本仓库的项目级 Agent 指令，适用于在此仓库及关联 Worktree 中开展实验、修 Bug、线上部署或撰写毕业论文的任意 AI Agent。
+本文件为本仓库的项目级 Agent 指令，适用于在本仓库中开展实验、修 Bug、线上部署或撰写毕业论文的任意 AI Agent（含 Antigravity 与经终端调用的 Codex CLI）。
 
 ---
 
@@ -41,8 +41,8 @@
 
 ## 3. 仓库协作、测试与发布红线
 
-1. **双 Worktree 与提交纪律**：
-   - 本仓库为**公开 GitHub 仓库**（`https://github.com/tolgerx/data-agent.git`）；主分支 `main` 位于 `D:\grad-thesis`，Antigravity 工作区位于分支 `git_worktree_setup`。
+1. **单工作区与提交纪律**：
+   - 本仓库为**公开 GitHub 仓库**（`https://github.com/tolgerx/data-agent.git`）；日常统一在主工作区 `D:\grad-thesis`（`main` 分支）开发与协作（不再常驻双 Worktree；如需临时隔离实验，完成后及时合回并清理 worktree）。
    - **严禁执行 `git add .` 或 `git add -A`**（主目录下含未入库 `开题报告/`、`thesis/overleaf-project/` 等本地个人目录），必须显式 `git add <具体修改文件>`。
    - **严禁提交、打印或回显** `.env`、真实 API Key、`data/olist.sqlite`、`workspace/` 下的运行/评测产物或任何隐私凭证。
    - Commit Message 遵循 Conventional Commits：`<type>(<scope>): <简体中文摘要>`。

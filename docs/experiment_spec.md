@@ -142,6 +142,8 @@
 
 ## 6. 双 Worktree 文件分工边界
 
+> 注：本节记录项目早期（Phase 1–2）双 Worktree 并行搭建阶段的历史分工，现已归档废止，不再作为当前单工作区（Antigravity + `codex exec`）协作下的文件修改限制。
+
 - **Antigravity 负责（数据、口径、试点题库与上游核验）**：
   - `docs/experiment_spec.md`、`docs/metric_cards.md`、`docs/dataagent_upstream.md`、`docs/references.md`
   - `data/README.md`、`configs/olist_catalog.json`

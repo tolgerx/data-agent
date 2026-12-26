@@ -51,7 +51,7 @@ ssh -o BatchMode=yes osaka-arm "cd ~/dataagent && bash deploy/update.sh"
 
 ## 2. Syncing Untracked Runtime Assets
 
-Before running `scp`, check whether `data\olist.sqlite` and `.env` live in the current worktree or the main repo (`D:\grad-thesis`), because git worktrees do not share gitignored runtime files:
+Before running `scp` from `D:\grad-thesis`, verify the gitignored runtime files are present:
 
 ```powershell
 Test-Path data\olist.sqlite
