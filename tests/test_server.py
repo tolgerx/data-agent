@@ -21,9 +21,7 @@ class ServerTests(unittest.TestCase):
         self.env_file = self.root / ".env"
         self.env_file.write_text(
             "LLM_BASE_URL=https://api.deepseek.com\n"
-            "LLM_API_KEY=secret-test-key-should-never-leak\n"
-            "GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/\n"
-            "GEMINI_API_KEY=\n",
+            "LLM_API_KEY=secret-test-key-should-never-leak\n",
             encoding="utf-8",
         )
         self.cases_file = self.root / "cases.jsonl"
@@ -88,7 +86,15 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("secret-test-key-should-never-leak", resp.text)
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["replay_count"], 1)
-        self.assertEqual([m["id"] for m in body["models"]], ["deepseek-flash", "deepseek-v4-pro", "gemini-3.5-flash-lite"])
+        self.assertEqual([m["id"] for m in body["models"]], ["deepseek-flash"])
+        self.assertEqual(body["default_model"], "deepseek-flash")
+        for removed in ("deepseek-v4-pro", "gemini-3.5-flash-lite"):
+            rejected = self.client.post(
+                "/api/chat/stream",
+                json={"message": "你好", "model": removed},
+            )
+            self.assertEqual(rejected.status_code, 400)
+            self.assertEqual(rejected.json()["detail"], "不支持的模型。")
         self.assertNotIn("set-cookie", resp.headers)
 
         browser = TestClient(self.app, base_url="https://testserver")

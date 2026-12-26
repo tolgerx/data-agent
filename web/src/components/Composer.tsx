@@ -107,78 +107,89 @@ export function Composer({
           <div />
 
           <div className="flex items-center gap-2">
-            <div ref={menuRef} className="relative">
-              <button
-                type="button"
-                aria-label="选择模型"
-                aria-expanded={menuOpen}
-                aria-haspopup="listbox"
-                disabled={isStreaming}
-                onClick={() => setMenuOpen((prev) => !prev)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-[var(--surface)] disabled:opacity-50"
+            {models.length <= 1 ? (
+              <span
+                className="inline-flex h-8 items-center px-2.5 text-xs font-medium"
                 style={{ color: "var(--text-muted)" }}
               >
-                <span>
-                  {activeModel ? `${activeModel.tier} · ${activeModel.label}` : selectedModel}
-                </span>
-                <ChevronDown
-                  className="h-3.5 w-3.5 transition-transform duration-150"
-                  style={{
-                    transform: menuOpen ? "rotate(180deg)" : "rotate(0deg)",
-                  }}
-                />
-              </button>
-
-              <AnimatePresence>
-                {menuOpen && (
-                  <motion.div
-                    role="listbox"
-                    aria-label="模型列表"
-                    initial={{ opacity: 0, y: menuDirection === "up" ? 6 : -6, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: menuDirection === "up" ? 4 : -4, scale: 0.98 }}
-                    transition={{ duration: 0.14, ease: "easeOut" }}
-                    className={`card-elevated absolute right-0 z-40 min-w-[236px] rounded-2xl border p-1.5 ${
-                      menuDirection === "up" ? "bottom-10 origin-bottom-right" : "top-10 origin-top-right"
-                    }`}
+                {activeModel
+                  ? `${activeModel.label}${!activeModel.available ? "（未配置）" : ""}`
+                  : selectedModel}
+              </span>
+            ) : (
+              <div ref={menuRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="选择模型"
+                  aria-expanded={menuOpen}
+                  aria-haspopup="listbox"
+                  disabled={isStreaming}
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-[var(--surface)] disabled:opacity-50"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>
+                    {activeModel ? `${activeModel.tier} · ${activeModel.label}` : selectedModel}
+                  </span>
+                  <ChevronDown
+                    className="h-3.5 w-3.5 transition-transform duration-150"
                     style={{
-                      background: "var(--surface-elevated)",
-                      borderColor: "var(--border)",
+                      transform: menuOpen ? "rotate(180deg)" : "rotate(0deg)",
                     }}
-                  >
-                    {models.map((m) => {
-                      const selected = m.id === selectedModel;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          disabled={!m.available}
-                          onClick={() => {
-                            onSelectModel(m.id);
-                            setMenuOpen(false);
-                          }}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-[var(--surface)] disabled:opacity-40"
-                          style={{
-                            background: selected ? "var(--surface)" : undefined,
-                            color: "var(--text)",
-                          }}
-                        >
-                          <span>
-                            {m.tier} · {m.label}
-                            {!m.available ? "（未配置）" : ""}
-                          </span>
-                          {selected && (
-                            <Check className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--brand)" }} />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {menuOpen && (
+                    <motion.div
+                      role="listbox"
+                      aria-label="模型列表"
+                      initial={{ opacity: 0, y: menuDirection === "up" ? 6 : -6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: menuDirection === "up" ? 4 : -4, scale: 0.98 }}
+                      transition={{ duration: 0.14, ease: "easeOut" }}
+                      className={`card-elevated absolute right-0 z-40 min-w-[236px] rounded-2xl border p-1.5 ${
+                        menuDirection === "up" ? "bottom-10 origin-bottom-right" : "top-10 origin-top-right"
+                      }`}
+                      style={{
+                        background: "var(--surface-elevated)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      {models.map((m) => {
+                        const selected = m.id === selectedModel;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            disabled={!m.available}
+                            onClick={() => {
+                              onSelectModel(m.id);
+                              setMenuOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-[var(--surface)] disabled:opacity-40"
+                            style={{
+                              background: selected ? "var(--surface)" : undefined,
+                              color: "var(--text)",
+                            }}
+                          >
+                            <span>
+                              {m.tier} · {m.label}
+                              {!m.available ? "（未配置）" : ""}
+                            </span>
+                            {selected && (
+                              <Check className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--brand)" }} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
 
             <motion.button
               type={isStreaming ? "button" : "submit"}

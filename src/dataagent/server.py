@@ -127,32 +127,6 @@ _MODEL_SPECS = (
         "rate_limit_retries": 0,
         "rate_limit_wait": 10.0,
     },
-    {
-        "id": "deepseek-v4-pro",
-        "label": "DeepSeek V4-Pro",
-        "tier": "中档",
-        "base_url_env": "LLM_BASE_URL",
-        "api_key_env": "LLM_API_KEY",
-        "default_base_url": "https://api.deepseek.com",
-        "temperature": 0.0,
-        "disable_thinking": True,
-        "reasoning_effort": None,
-        "rate_limit_retries": 0,
-        "rate_limit_wait": 10.0,
-    },
-    {
-        "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite",
-        "tier": "弱档",
-        "base_url_env": "GEMINI_BASE_URL",
-        "api_key_env": "GEMINI_API_KEY",
-        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "temperature": None,
-        "disable_thinking": False,
-        "reasoning_effort": "low",
-        "rate_limit_retries": 3,
-        "rate_limit_wait": 15.0,
-    },
 )
 
 
