@@ -14,6 +14,7 @@
 - **正式盲测定稿数据（主论文依据）**：[experiments/results/benchmark_v1_test_evaluation.md](experiments/results/benchmark_v1_test_evaluation.md)（72 题 `test` + 34 题边界复核 + 16 题行为盲测，含全三档模型 `3×` 重复与误拦/行为归因）
 - 开发集与 Agent 阶段报告：[experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md](experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md)、[experiments/results/phase3_agent_dev_evaluation.md](experiments/results/phase3_agent_dev_evaluation.md)
 - 线上部署运维 Skill：[.agents/skills/oracle-vps-deploy/SKILL.md](.agents/skills/oracle-vps-deploy/SKILL.md)
+- 论文中文写作 Skill：[.agents/skills/ustc-thesis-writing/SKILL.md](.agents/skills/ustc-thesis-writing/SKILL.md)
 
 ---
 
@@ -42,7 +43,7 @@
 
 1. **双 Worktree 与提交纪律**：
    - 本仓库为**公开 GitHub 仓库**（`https://github.com/tolgerx/data-agent.git`）；主分支 `main` 位于 `D:\grad-thesis`，Antigravity 工作区位于分支 `git_worktree_setup`。
-   - **严禁执行 `git add .` 或 `git add -A`**（主目录下含未入库 `开题报告/`、`thesis/overleaf-project/`、`olcli-*` 等个人目录），必须显式 `git add <具体修改文件>`。
+   - **严禁执行 `git add .` 或 `git add -A`**（主目录下含未入库 `开题报告/`、`thesis/overleaf-project/` 等本地个人目录），必须显式 `git add <具体修改文件>`。
    - **严禁提交、打印或回显** `.env`、真实 API Key、`data/olist.sqlite`、`workspace/` 下的运行/评测产物或任何隐私凭证。
    - Commit Message 遵循 Conventional Commits：`<type>(<scope>): <简体中文摘要>`。
 2. **实验基准冻结红线**：
