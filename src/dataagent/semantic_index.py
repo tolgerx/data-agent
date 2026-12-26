@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Literal, TypedDict
 
-from .catalog import Catalog, CatalogContext, Metric
+from .catalog import Catalog, CatalogContext, CompatibilityRule, Dimension, Metric
 
 
 _ASCII_TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -152,6 +152,13 @@ class SemanticIndex:
             ])
             self._metric_docs.append((metric, _tokens(text)))
 
+        self._dimension_docs: list[tuple[Dimension, Counter[str], list[str]]] = []
+        for dim in catalog.dimensions:
+            names = [dim["name"], *dim["aliases"], *dim.get("rollups", {})]
+            text = " ".join([*names, dim["description"], dim["column"], *dim.get("hierarchy", [])])
+            names.extend(item["term"] for item in dim.get("ambiguous_terms", []))
+            self._dimension_docs.append((dim, _tokens(text), names))
+
         self._table_docs: dict[str, Counter[str]] = {}
         for table_name, table in catalog.tables.items():
             col_text = " ".join(f"{col} {desc}" for col, desc in table["columns"].items())
@@ -203,7 +210,71 @@ class SemanticIndex:
                         if values:
                             self._db_values[(table_name, column)] = values
 
-    def _detect_ambiguity_hints(self, question: str) -> list[str]:
+    def _match_dimensions(self, lowered: str, metrics: list[Metric]) -> list[Dimension]:
+        if not self._dimension_docs:
+            return []
+        # A metric such as 客户复购率 does not by itself request 客户地理.
+        remaining = lowered
+        for metric in metrics:
+            for alias in sorted(metric["aliases"], key=len, reverse=True):
+                remaining = remaining.replace(alias.casefold(), " ")
+        tokens = _tokens(remaining)
+        matches = []
+        for dim, doc, names in self._dimension_docs:
+            columns = [dim["column"], *(ref.split(".")[1] for ref in dim.get("hierarchy", []))]
+            columns.extend(item["column"].split(".")[1] for item in dim.get("time_columns", []))
+            exact = any(name.casefold() in lowered for name in names) or any(
+                col.casefold() in tokens for col in columns
+            )
+            # A shared single character (e.g. 单) is too weak to infer a grouping.
+            shared_phrase = any(len(t) > 1 and t in doc for t in tokens)
+            if exact or (shared_phrase and _cosine(tokens, doc, self._idf) >= 0.18):
+                matches.append(dim)
+        return matches
+
+    def _matching_rules(self, metrics: list[Metric], dimensions: list[Dimension]) -> list[CompatibilityRule]:
+        metric_names = {m["name"] for m in metrics}
+        dim_names = {d["name"] for d in dimensions}
+        return [
+            rule for rule in self.catalog.metric_dimension_compatibility
+            if metric_names.intersection(rule["metrics"]) and dim_names.intersection(rule["dimensions"])
+        ]
+
+    def _detect_ambiguity_hints(
+        self, question: str, matched_metrics: list[Metric] | None = None,
+        matched_dimensions: list[Dimension] | None = None,
+    ) -> list[str]:
+        hints = self._amount_hints(question)
+        lowered = question.casefold()
+        for dim in self.catalog.dimensions:
+            # Prefer the longer term when aliases overlap (里约热内卢 / 里约).
+            seen = []
+            for item in sorted(dim.get("ambiguous_terms", []), key=lambda a: -len(a["term"])):
+                term = item["term"].casefold()
+                if term not in lowered or any(term in previous for previous in seen):
+                    continue
+                seen.append(term)
+                if any(word.casefold() in lowered for word in item.get("explicit_disambiguators", [])):
+                    continue
+                missing_year = item.get("require_missing_year", False)
+                if missing_year and re.search(r"20[0-9]{2}", lowered):
+                    continue
+                reason = "缺少年份" if missing_year else "存在歧义"
+                choices = "、".join(item["candidates"])
+                hints.append(f"【{dim['name']}】“{item['term']}”{reason}，请明确范围：{choices}。")
+
+        metrics = matched_metrics or []
+        dimensions = matched_dimensions or []
+        for rule in self._matching_rules(metrics, dimensions):
+            if rule["compatible"]:
+                continue
+            names = "、".join(m["name"] for m in metrics if m["name"] in rule["metrics"])
+            axes = "、".join(d["name"] for d in dimensions if d["name"] in rule["dimensions"])
+            advice = rule.get("resolution", "请更换维度或明确归因规则。")
+            hints.append(f"【指标与维度不兼容】{names}不可直接按{axes}切分。{rule['reason']}建议：{advice}")
+        return hints
+
+    def _amount_hints(self, question: str) -> list[str]:
         lowered = question.casefold()
         has_generic_amount = any(term in lowered for term in _AMBIGUOUS_AMOUNT_TERMS)
         has_specific_amount = any(term in lowered for term in _DISAMBIGUATED_AMOUNT_TERMS)
@@ -229,6 +300,10 @@ class SemanticIndex:
             if previous is None or hit["score"] > previous["score"]:
                 best[key] = hit
 
+        geo_tables = {
+            dim["table"] for dim in self.catalog.dimensions
+            if dim["dimension_type"] == "geography" and dim.get("ambiguous_terms")
+        }
         for col_ref, mapping in self.catalog.value_mappings.items():
             table_name, _, column = col_ref.partition(".")
             if table_name not in self.catalog.tables or not column:
@@ -255,6 +330,9 @@ class SemanticIndex:
                         "score": 0.95,
                     })
                 else:
+                    # Fuzzy matching must not undo an explicit state/city distinction.
+                    if table_name in geo_tables:
+                        continue
                     overlap = _cosine(query_tokens, _tokens(alias))
                     if overlap >= 0.55:
                         record({
@@ -310,14 +388,29 @@ class SemanticIndex:
         lowered = question.casefold()
         q_tokens = _tokens(question)
 
+        # Grouping words alone are not evidence for a metric (e.g. 按支付方式统计).
+        metric_query = lowered
+        for _, _, names in self._dimension_docs:
+            for name in sorted(names, key=len, reverse=True):
+                metric_query = metric_query.replace(name.casefold(), " ")
+        metric_tokens = _tokens(metric_query) if self._dimension_docs else q_tokens
         scored_metrics: list[tuple[float, Metric]] = []
+        exact_metrics: list[tuple[float, Metric]] = []
         for metric, doc_tokens in self._metric_docs:
             exact_hits = [len(alias) for alias in metric["aliases"] if alias.casefold() in lowered]
-            cosine = _cosine(q_tokens, doc_tokens, self._idf)
+            if self._dimension_docs and not exact_hits:
+                labels = _tokens(" ".join([metric["name"], *metric["aliases"]]))
+                if not any(len(t) > 1 and t in labels for t in metric_tokens):
+                    continue
+            cosine = _cosine(metric_tokens, doc_tokens, self._idf)
             score = (1.0 + max(exact_hits) * 0.02 if exact_hits else 0.0) + cosine
-            if exact_hits or cosine >= 0.08:
+            if exact_hits and self._dimension_docs:
+                exact_metrics.append((score, metric))
+            elif exact_hits or cosine >= 0.08:
                 scored_metrics.append((score, metric))
 
+        # Do not issue incompatibility warnings for unrelated lexical runners-up.
+        scored_metrics = exact_metrics or scored_metrics
         scored_metrics.sort(key=lambda pair: (-pair[0], pair[1]["name"]))
         selected_metrics_pairs = scored_metrics[:top_k_metrics]
         matched_metrics = [metric for _, metric in selected_metrics_pairs]
@@ -327,10 +420,16 @@ class SemanticIndex:
         ]
 
         value_hits = self._match_values(question, q_tokens, top_k=top_k_values)
-        ambiguity_hints = self._detect_ambiguity_hints(question)
+        matched_dimensions = self._match_dimensions(lowered, matched_metrics)
+        ambiguity_hints = self._detect_ambiguity_hints(question, matched_metrics, matched_dimensions)
 
         seed_tables: set[str] = set()
+        for dim in matched_dimensions:
+            seed_tables.add(dim["table"])
+            seed_tables.update(ref.split(".")[0] for ref in dim.get("hierarchy", []))
         for metric in matched_metrics:
+            if self._dimension_docs:
+                seed_tables.update(ref.split(".")[0] for ref in metric.get("measure_columns", []))
             measure_table = metric.get("measure_table")
             if isinstance(measure_table, str) and measure_table in self.catalog.tables:
                 seed_tables.add(measure_table)
@@ -391,6 +490,12 @@ class SemanticIndex:
             context["joins"] = joins
         if value_mappings:
             context["value_mappings"] = value_mappings
+
+        if matched_dimensions:
+            context["dimensions"] = matched_dimensions
+            rules = self._matching_rules(matched_metrics, matched_dimensions)
+            if rules:
+                context["metric_dimension_compatibility"] = rules
 
         context_chars = len(json.dumps(context, ensure_ascii=False))
         return {
