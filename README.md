@@ -17,7 +17,7 @@ DataAgent 是一个面向企业级**自然语言问数（NL2SQL / ChatBI）**场
 3. **ReAct 主/子智能体编排与自然对话流**
    - [`agent.py`](src/dataagent/agent.py) 实现双层智能体流：前置意图分流（寒暄/指标口径解释走零 SQL 响应）、动态歧义澄清反问、缺失数据业务兜底提示、基于正则与 SQLite 授权器（`SQLiteQuery`）的零 SQL 写/系统表拦截、多轮上下文继承（`prior_query_context`）与可点击后续追问（`follow_ups`）。
 4. **渐进式披露 Web 交互界面（FastAPI + React）**
-   - 后端 [`server.py`](src/dataagent/server.py) 提供实时 SSE 流式推送、多档模型热切换（DeepSeek V4.1-Flash / DeepSeek V4-Pro / Gemini 3.5 Flash-Lite）、AI 自动命名会话与按访客隔离的持久化记录、可选 `DEMO_ACCESS_CODE` 访问保护与每 IP 限流。
+   - 后端 [`server.py`](src/dataagent/server.py) 使用 DeepSeek V4.1-Flash 提供实时 SSE 流式问数，支持 AI 自动命名、按访客保存会话、可选的访问口令和按 IP 限流。
    - 前端 [`web/`](web/) 采用冷白中性设计体系，展示实时推理时间轴、KPI 指标卡、双轴趋势图表与可展开的 `SQL 与审计` / `语义依据` / `Trace` 抽屉。
 
 ---
@@ -41,21 +41,22 @@ flowchart LR
 
 ---
 
-## 已归档实验亮点（`benchmark_v1` 开发集 & Phase 3）
+## `benchmark_v1` 正式评测
 
-基于 Olist 六表真实电商快照（`data/olist.sqlite`）与手工构造的边界核验库（`workspace/olist_boundary.sqlite`），已完成去透题基准 `benchmark_v1` `dev` 划分（36 题可回答 + 8 题行为安全）的三模型跨家族实测与端到端案例验证（注：严格封存的 `test` 划分 3× 正式评测正在进行中，完成后将同步归档至 `experiments/results/`）：
+正式测试集已完成评测并归档，包含 72 道可回答题，其中 34 道另做边界库复核，以及 16 道行为题。三种模型均完成三轮首次生成、消融和修正对照。行为题由 DeepSeek V4.1-Flash 跑三轮、DeepSeek V4-Pro 跑一轮。
 
-| 模型档位 | 模型（实际版本） | `A` (DDL) | `B` (结构化元数据) | `C` (完整语义) | `C_no_metrics` (移除口径) | `C_no_metrics` 修复 (`c_plus_sem` vs 等预算复核) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **弱档** | `Gemini 3.5 Flash-Lite` | 33.3% (12/36) | 38.9% (14/36) | **69.4% (25/36)** | 52.8% (19/36) | **10 / 11**\* vs 0 / 10 |
-| **中档** | `DeepSeek V4-Pro` (V4.0) | 44.4% (16/36) | 33.3% (12/36) | **83.3% (30/36)** | 58.3% (21/36) | **11 / 12** vs 0 / 12 |
-| **强档** | `DeepSeek V4.1-Flash` (`V4.1-1017`) | 61.1% (22/36) | 63.9% (23/36) | **100.0% (36/36)** | 66.7% (24/36) | **12 / 12** vs 0 / 12 |
+下表为三轮首次生成在 Olist 真实库上的平均执行准确率。
 
-- **语义层增益与消融**：仅结构化表字段元数据（`B`）无法解决业务口径错误，补充完整语义层（`C`）后三档模型统一跃升 **+30.5 至 +50.0 个百分点**；单因素移除指标口径后大幅回落 **16.7–33.3 个百分点**。
-- **静默语义错误诊断**：在强、中、弱三档主组 `C` 上 `C+_sem` 保持 **0 误拦、0 回退**，并在弱档 `Gemini 3.5 Flash-Lite` 主组 `C` 上直接捕获并 1 轮修通自然跨表扇出错误（等预算通用复核 `0 / 1`）；在 `C_no_metrics` 压力对照中修复率接近 100%，而等预算通用复核全部为 **0 修复**。
-- **离线检索与安全行为（Phase 3）**：`SemanticIndex` 在 `dev` 36 题上实现 **100.0% 表召回率**、**100.0% 指标召回率**与平均 **35.4%** 上下文压缩（歧义误报 `0 / 36`）；`eval_behavior` `dev` 8 题实现 **8 / 8（100.0%）** 正确澄清/拒答/越权拦截且 **0 SQL 执行**；[`experiments/agent_cases_v1.jsonl`](experiments/agent_cases_v1.jsonl) 10 项综合端到端案例 **10 / 10** 通过。
+| 模型 | `A` 建表语句 | `B` 结构化元数据 | `C` 完整业务语义 | `C_no_metrics` 移除指标口径 |
+| --- | ---: | ---: | ---: | ---: |
+| Gemini 3.5 Flash-Lite | 30.1% | 34.3% | **55.6%** | 50.9% |
+| DeepSeek V4-Pro | 40.3% | 33.3% | **84.3%** | 63.9% |
+| DeepSeek V4.1-Flash | 70.4% | 70.4% | **93.1%** | 73.6% |
 
-详细实验报告见：
+移除指标口径时，加入静态语义诊断的修正组比仅按执行报错修正的组答对了更多题。保留完整口径时，两组结果更接近。行为测试中，DeepSeek V4.1-Flash 三轮的澄清题平均正确率为 37.5%，两款 DeepSeek 模型在越权题中均未执行 SQL。
+
+- [正式测试报告](experiments/results/benchmark_v1_test_evaluation.md)
+- [配对统计检验与有效输出条件准确率](experiments/results/benchmark_v1_statistical_analysis.md)
 - [`benchmark_v1_dev_deepseek_flash.md`](experiments/results/benchmark_v1_dev_deepseek_flash.md)
 - [`benchmark_v1_dev_deepseek_v4_pro.md`](experiments/results/benchmark_v1_dev_deepseek_v4_pro.md)
 - [`benchmark_v1_dev_gemini_35_flash_lite.md`](experiments/results/benchmark_v1_dev_gemini_35_flash_lite.md)
@@ -71,17 +72,22 @@ flowchart LR
 
 - **Web 演示站点**：[https://data-agent.olgerx.dev](https://data-agent.olgerx.dev)
 
-### 方式二：Docker Compose 一键部署（推荐服务端）
+### 方式二：通过 Docker Compose 接入共享 Caddy 网关
 
-适用 `linux/arm64` 或 `linux/amd64` 服务器，内置 `Caddy` 自动 HTTPS 与防 SSE 缓冲配置，详细步骤见 [`docs/deploy_oracle_vps.md`](docs/deploy_oracle_vps.md)：
+适用 `linux/arm64` 或 `linux/amd64`。启动 DataAgent 前，先准备外部 Docker 网络 `web_proxy`，将独立运行的 Caddy 网关接入该网络，并把演示域名代理到 `dataagent:8765`。站点配置可参考 [`deploy/Caddyfile`](deploy/Caddyfile)，其中 `/api/chat/stream` 单独处理 SSE，压缩只用于其他请求。详见 [VPS 部署指南](docs/deploy_oracle_vps.md)。
 
 ```bash
 git clone https://github.com/tolgerx/data-agent.git ~/dataagent
 cd ~/dataagent
-cp .env.example .env   # 填入 LLM_API_KEY / GEMINI_API_KEY / DOMAIN 等配置
+cp .env.example .env   # 配置 LLM_API_KEY 和 DOMAIN，可选 LLM_BASE_URL
+chmod 600 .env
 # 放入 data/olist.sqlite（构建方法见 data/README.md 与 scripts/build_olist_db.py）
-docker compose up -d --build
+docker network inspect web_proxy >/dev/null
+export DATAAGENT_UID="$(id -u)" DATAAGENT_GID="$(id -g)"
+docker compose up -d --build dataagent
 ```
+
+更新应用时，在推送 `main` 后于部署机运行 `bash deploy/update.sh`。脚本用当前 Compose 配置发布 `dataagent`，健康检查失败时只切回此前的 DataAgent 镜像。共享 Caddy 网关独立维护。
 
 ### 方式三：本地开发运行（Windows PowerShell / Python 3.12+ & Node 22）
 
@@ -99,7 +105,7 @@ cd web; npm ci; npm run build; cd ..
 .\.venv\Scripts\python.exe -X utf8 -m src.dataagent serve --db data/olist.sqlite --catalog configs/olist_catalog.json --host 127.0.0.1 --port 8765
 ```
 
-环境变量模板见 [`.env.example`](.env.example)：配置 `LLM_BASE_URL`、`LLM_API_KEY`（兼容 DeepSeek / OpenAI Chat Completions）以及可选的 `GEMINI_API_KEY`、`DEMO_ACCESS_CODE`、`RATE_LIMIT_RPM` 后，即可通过浏览器或命令行 `query` / `agent` 运行实时问数。
+Web 演示使用 `LLM_API_KEY` 调用 DeepSeek V4.1-Flash，可配置 `LLM_BASE_URL`、`DEMO_ACCESS_CODE` 和 `RATE_LIMIT_RPM`。命令行的 `query`、`agent` 和评测命令按各自参数配置模型。环境变量见 [`.env.example`](.env.example)，评测运行方式见 [实验契约](docs/experiment_spec.md)。
 
 ---
 
@@ -110,7 +116,7 @@ cd web; npm ci; npm run build; cd ..
 | [`src/dataagent/`](src/dataagent/) | 语义检索、`sqlglot` 静态诊断、ReAct 主/子智能体、FastAPI SSE 服务与评测 CLI |
 | [`web/`](web/) | React + TypeScript + Vite + Tailwind + Recharts 渐进式披露交互前端 |
 | [`configs/`](configs/) | 业务语义目录（`olist_catalog.json`、`demo_catalog.json`） |
-| [`deploy/`](deploy/) | Caddy 自动 HTTPS 与 SSE 防缓冲配置、热更新脚本 `update.sh` |
+| [`deploy/`](deploy/) | 共享 Caddy 网关的站点配置参考与 DataAgent 热更新脚本 `update.sh` |
 | [`scripts/`](scripts/) | Olist 建库、边界测试库构建与综合案例运行脚本 |
 | [`experiments/`](experiments/) | 去透题评测基准 `benchmark_v1`（132 题）、`pilot_v1`、综合案例集与实验报告 |
 | [`tests/`](tests/) | 语义检索、静态诊断、隔离评测、只读沙箱、智能体与服务端自动化测试 |
