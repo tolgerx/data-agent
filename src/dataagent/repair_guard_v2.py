@@ -3,11 +3,20 @@
 from .eval_repair import _feedback, _sql
 
 
-def select_effective_attempt(attempts: list[dict]) -> tuple[dict, bool, str | None]:
+def select_effective_attempt(
+    attempts: list[dict], *, preserve_clarification: bool = False, prefer_clean_diagnostic: bool = False,
+) -> tuple[dict, bool, str | None]:
     if not attempts:
         raise ValueError("At least one attempt is required")
     final = attempts[-1]
+    if preserve_clarification and final["execution_status"] == "clarification":
+        return final, False, None
     if final["execution_status"] != "executed":
+        if prefer_clean_diagnostic:
+            for attempt in reversed(attempts[:-1]):
+                if (attempt["execution_status"] == "executed"
+                        and (attempt.get("diagnostic") or {}).get("status") != "violation"):
+                    return attempt, True, final["execution_status"]
         for attempt in reversed(attempts[:-1]):
             if attempt["execution_status"] == "executed":
                 return attempt, True, final["execution_status"]

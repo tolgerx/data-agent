@@ -475,7 +475,9 @@ class DiagnosticEngine:
         for rule in self.catalog.metric_dimension_compatibility:
             if (not rule["compatible"] and names.intersection(rule["metrics"])
                     and dims.intersection(rule["dimensions"])):
-                self._add("incompatible_metric_dimension", f'{rule["reason"]} {rule["resolution"]}', view.select)
+                resolution = (rule.get("resolution") or "").strip()
+                message = rule["reason"] + (f" {resolution}" if resolution else "")
+                self._add("incompatible_metric_dimension", message, view.select)
 
     def _aggregates(self, view):
         rel = self.relations[view.scope]

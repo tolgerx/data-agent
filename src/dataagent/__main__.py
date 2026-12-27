@@ -9,6 +9,7 @@ from time import monotonic
 from openai import OpenAI
 
 from .agent import DataAgentOrchestrator, openai_agent_decider
+from .runtime_v2 import DataAgentV2Orchestrator, resolve_runtime_version
 from .catalog import Catalog
 from .demo import DEMO_QUESTION, create_demo_database, demo_draft
 from .model import REASONING_EFFORTS, Generator, ModelCall, openai_generator
@@ -69,7 +70,10 @@ def main() -> int:
 
     serve = commands.add_parser("serve", help="启动轻量交互式 Web 演示服务")
     serve.add_argument("--db", type=Path, default=Path("data/olist.sqlite"))
-    serve.add_argument("--catalog", type=Path, default=Path("configs/olist_catalog.json"))
+    serve.add_argument("--catalog", type=Path,
+                       default=Path(os.environ.get("DATAAGENT_CATALOG_PATH", "configs/olist_catalog_v2.json")))
+    for command in (serve, agent):
+        command.add_argument("--runtime-version", choices=["auto", "v1", "v2"], default="auto")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
 
@@ -91,7 +95,7 @@ def main() -> int:
             import uvicorn
             from .server import create_app
 
-            app = create_app(args.db, args.catalog)
+            app = create_app(args.db, args.catalog, runtime_version=args.runtime_version)
             uvicorn.run(
                 app,
                 host=args.host,
@@ -130,7 +134,9 @@ def main() -> int:
         executor = SQLiteQuery(args.db, catalog, timeout_seconds=args.query_timeout)
         semantic_index = SemanticIndex(catalog, args.db)
         with OpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=args.request_timeout) as client:
-            orchestrator = DataAgentOrchestrator(
+            runtime = resolve_runtime_version(catalog, args.runtime_version)
+            orchestrator_cls = DataAgentV2Orchestrator if runtime == "v2" else DataAgentOrchestrator
+            orchestrator = orchestrator_cls(
                 db_path=args.db,
                 catalog=catalog,
                 executor=executor,

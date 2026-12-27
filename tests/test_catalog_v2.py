@@ -85,6 +85,14 @@ class CatalogContractTests(unittest.TestCase):
 
     def test_invalid_contracts(self):
         cases = [
+            ("metrics.1.name", "已交付订单数"),
+            ("metrics.0.entity_key", ["missing"]),
+            ("metrics.0.entity_key", ["orders.missing"]),
+            ("tables.orders.primary_key", ["customers.customer_id"]),
+            ("tables.orders.grain", ["missing"]),
+            ("joins.0.left", "missing"),
+            ("joins.0.right", "missing"),
+            ("joins.0.cardinality", "1:0"),
             ("metrics.0.aggregation_semantics", "unknown"),
             ("metrics.0.measure_columns", ["missing.order_id"]),
             ("metrics.0.measure_columns", ["orders.missing"]),

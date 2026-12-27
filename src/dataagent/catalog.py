@@ -107,14 +107,31 @@ def _validate_contract(tables, joins, metrics, dimensions, rules) -> None:
         if ref not in columns:
             raise ValueError(f"未知列 {ref}")
 
+    metric_names = {m["name"] for m in metrics}
+    if len(metric_names) != len(metrics):
+        raise ValueError("重复指标名")
+
+    for name, table in tables.items():
+        for key in ("primary_key", "grain"):
+            for ref in _strings(table.get(key, [])):
+                if "." in ref and ref.partition(".")[0] != name:
+                    raise ValueError(f"{name}.{key} 引用了其他表的列 {ref}")
+                check_column(ref if "." in ref else f"{name}.{ref}")
+
     for join in joins:
-        if "optional_right" in join and (
-            not isinstance(join["optional_right"], bool)
-            or join["left"] not in tables or join["right"] not in tables
-        ):
-            raise ValueError("关联表或 optional_right 无效")
+        if join.get("left") not in tables or join.get("right") not in tables:
+            raise ValueError("未知关联表")
+        if join.get("cardinality") not in {"1:1", "1:N", "N:1", "N:M", "M:N"}:
+            raise ValueError("关联基数无效")
+        if not isinstance(join.get("optional_right", False), bool):
+            raise ValueError("optional_right 无效")
 
     for metric in metrics:
+        for ref in _strings(metric.get("entity_key", [])):
+            if "." in ref:
+                check_column(ref)
+            elif not any(ref in table["columns"] for table in tables.values()):
+                raise ValueError(f"未知实体列 {ref}")
         if "measure_table" in metric and metric["measure_table"] not in tables:
             raise ValueError("未知度量表")
         if "time_column" in metric:
@@ -156,7 +173,6 @@ def _validate_contract(tables, joins, metrics, dimensions, rules) -> None:
             if not isinstance(item.get("require_missing_year", False), bool):
                 raise ValueError("require_missing_year")
 
-    metric_names = {m["name"] for m in metrics}
     for rule in _records(rules):
         for key, names in (("metrics", metric_names), ("dimensions", dimension_names)):
             if not _strings(rule[key]) or not names.issuperset(rule[key]):

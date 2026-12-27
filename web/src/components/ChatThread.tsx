@@ -107,9 +107,11 @@ export function ChatThread({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
+  const mentionsBothAmounts = (text: string) =>
+    text.includes("商品成交额") && text.includes("实付总额");
   const hasAmountFallback = (turn: ChatTurn) =>
-    (turn.trace?.semantic_evidence?.ambiguity_hints?.length ?? 0) > 0 ||
-    (turn.content.includes("商品成交额") && turn.content.includes("实付总额"));
+    mentionsBothAmounts(turn.content) ||
+    Boolean(turn.trace?.semantic_evidence?.ambiguity_hints?.some(mentionsBothAmounts));
 
   if (turns.length === 0) {
     return (

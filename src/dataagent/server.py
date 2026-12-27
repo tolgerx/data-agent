@@ -27,6 +27,7 @@ from openai import AsyncOpenAI, OpenAI
 from pydantic import BaseModel, Field
 
 from .agent import DataAgentOrchestrator, openai_agent_decider
+from .runtime_v2 import DataAgentV2Orchestrator, resolve_runtime_version
 from .catalog import Catalog
 from .eval_inputs import read_jsonl
 from .model import ModelCall, openai_generator
@@ -268,10 +269,12 @@ def create_app(
     sessions_dir: Path = Path("workspace/sessions"),
     query_timeout: float = 10.0,
     request_timeout: float = 60.0,
+    runtime_version: str = "auto",
     orchestrator_factory=None,
     title_generator=None,
 ) -> FastAPI:
     catalog = Catalog.load(catalog_path)
+    effective_runtime = resolve_runtime_version(catalog, runtime_version)
     semantic_index = SemanticIndex(catalog, db_path)
     executor = SQLiteQuery(db_path, catalog, timeout_seconds=query_timeout)
     spec_by_id = {spec["id"]: spec for spec in _MODEL_SPECS}
@@ -556,6 +559,8 @@ def create_app(
         return {
             "status": "ok" if ready else "unavailable",
             "catalog_version": catalog.version,
+            "runtime_version": effective_runtime,
+            "diagnostics_version": effective_runtime,
             "database": db_path.name,
             "models": models,
             "default_model": available_ids[0] if available_ids else _MODEL_SPECS[0]["id"],
@@ -937,7 +942,8 @@ def create_app(
                 rate_limit_retries=0,
             )
             try:
-                orchestrator = DataAgentOrchestrator(
+                orchestrator_cls = DataAgentV2Orchestrator if effective_runtime == "v2" else DataAgentOrchestrator
+                orchestrator = orchestrator_cls(
                     db_path=db_path,
                     catalog=catalog,
                     executor=executor,

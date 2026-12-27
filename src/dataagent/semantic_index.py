@@ -7,6 +7,7 @@ import sqlite3
 from collections import Counter, deque
 from contextlib import closing
 from pathlib import Path
+from time import monotonic
 from typing import Literal, TypedDict
 
 from .catalog import Catalog, CatalogContext, CompatibilityRule, Dimension, Metric
@@ -540,11 +541,10 @@ class SemanticIndex:
         if limit <= 0:
             raise ValueError("limit 须为正整数。")
 
+        limit = min(limit, 50)
         q_low = query.strip().casefold()
         q_tokens = _tokens(query)
         results: list[dict] = []
-        seen: set[tuple[str, str | None]] = set()
-
         col_ref = f"{table}.{column}"
         for alias, canonical in self.catalog.value_mappings.get(col_ref, {}).items():
             if (
@@ -560,7 +560,8 @@ class SemanticIndex:
                     "canonical_value": canonical,
                     "source": "value_mapping",
                 })
-                seen.add((canonical, alias))
+                if len(results) == limit:
+                    return results
 
         if self.db_path is not None and self.db_path.is_file():
             uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
@@ -568,35 +569,39 @@ class SemanticIndex:
             quoted_col = '"' + column.replace('"', '""') + '"'
             with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
                 connection.execute("PRAGMA query_only = ON")
-                if q_low:
-                    rows = connection.execute(
-                        f"SELECT DISTINCT {quoted_col} FROM {quoted_table} "
-                        f"WHERE {quoted_col} IS NOT NULL AND LOWER(CAST({quoted_col} AS TEXT)) LIKE ? "
-                        f"LIMIT ?",
-                        (f"%{q_low}%", limit),
-                    ).fetchall()
-                    if not rows:
-                        rows = connection.execute(
-                            f"SELECT DISTINCT {quoted_col} FROM {quoted_table} "
-                            f"WHERE {quoted_col} IS NOT NULL LIMIT ?",
-                            (limit,),
-                        ).fetchall()
-                else:
-                    rows = connection.execute(
-                        f"SELECT DISTINCT {quoted_col} FROM {quoted_table} "
-                        f"WHERE {quoted_col} IS NOT NULL LIMIT ?",
-                        (limit,),
-                    ).fetchall()
-                for row in rows:
-                    val = str(row[0])
-                    if (val, None) not in seen and not any(r["canonical_value"] == val for r in results):
-                        results.append({
-                            "table": table,
-                            "column": column,
-                            "alias": None,
-                            "canonical_value": val,
-                            "source": "sqlite",
-                        })
-                        seen.add((val, None))
+                connection.execute("PRAGMA trusted_schema = OFF")
+                if hasattr(connection, "setlimit") and hasattr(sqlite3, "SQLITE_LIMIT_LENGTH"):
+                    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 100_000)
+                deadline = monotonic() + 2.0
+                connection.set_progress_handler(lambda: monotonic() >= deadline, 1000)
+                base = f"SELECT DISTINCT {quoted_col} FROM {quoted_table} WHERE {quoted_col} IS NOT NULL"
+                try:
+                    queries = [(base + " LIMIT ?", (limit,))]
+                    if q_low:
+                        queries.insert(0, (base + f" AND LOWER(CAST({quoted_col} AS TEXT)) LIKE ? LIMIT ?",
+                                           (f"%{q_low}%", limit)))
+                    seen = {row["canonical_value"] for row in results}
+                    for statement, params in queries:
+                        matched = False
+                        for row in connection.execute(statement, params):
+                            matched = True
+                            val = str(row[0])
+                            if val in seen:
+                                continue
+                            results.append({
+                                "table": table,
+                                "column": column,
+                                "alias": None,
+                                "canonical_value": val,
+                                "source": "sqlite",
+                            })
+                            seen.add(val)
+                            if len(results) == limit:
+                                return results
+                        if matched:
+                            break
+                except sqlite3.OperationalError as error:
+                    if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT:
+                        raise
 
-        return results[:limit]
+        return results

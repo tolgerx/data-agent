@@ -6,6 +6,8 @@ export interface ModelInfo {
 }
 
 export interface HealthResponse {
+  runtime_version?: string;
+  diagnostics_version?: string;
   status: string;
   catalog_version: string;
   database: string;
@@ -62,6 +64,8 @@ export interface QueryResultData {
 }
 
 export interface SubagentRun {
+  rollback_triggered?: boolean;
+  rollback_reason?: string | null;
   sub_question: string;
   status: "success" | "clarification" | "failed";
   sql: string | null;
@@ -81,6 +85,8 @@ export interface AgentStepRecord {
 }
 
 export interface AgentTrace {
+  catalog_version?: string;
+  diagnostics_version?: string;
   id?: string;
   question: string;
   status: "success" | "clarification" | "reject" | "chat" | "failed";

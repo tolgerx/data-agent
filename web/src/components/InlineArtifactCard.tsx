@@ -20,9 +20,9 @@ import { SqlCodeBlock } from "./SqlCodeBlock";
 type DrawerId = "audit" | "semantics" | null;
 
 const DIAG_SHORT: Record<string, string> = {
-  ok: "C+_sem 通过",
-  violation: "C+_sem 拦截",
-  undecidable: "UNDECIDABLE 放行",
+  ok: "静态诊断无违规",
+  violation: "口径规则拦截",
+  undecidable: "无法静态判定（放行）",
 };
 
 const SERIES_COLORS = ["#20808d", "#4f6bed"];
@@ -178,6 +178,8 @@ export function InlineArtifactCard({
   const gradPrefix = `${turnId.replace(/[^A-Za-z0-9_-]/g, "")}-${safeSubIdx}`;
   const diagStatus = activeSubrun?.diagnostic?.status;
   const attemptCount = activeSubrun?.attempts.length ?? 0;
+  const repairRounds = Math.max(0, attemptCount - 1);
+  const rolledBack = activeSubrun?.rollback_triggered;
 
   return (
     <motion.div
@@ -536,29 +538,32 @@ export function InlineArtifactCard({
             </button>
           )}
 
-          {(attemptCount > 1 || diagStatus) && (
+          {(rolledBack || repairRounds > 0 || diagStatus) && (
             <button
               type="button"
               onClick={() => setActiveDrawer((prev) => (prev === "audit" ? null : "audit"))}
               className="inline-flex items-center gap-1 font-normal transition-opacity hover:opacity-80"
               style={{
-                color:
-                  attemptCount > 1 || diagStatus === "ok"
+                color: rolledBack
+                  ? "var(--warn)"
+                  : diagStatus === "ok"
                     ? "var(--ok)"
                     : diagStatus === "violation"
                       ? "var(--danger)"
                       : "var(--warn)",
               }}
             >
-              {attemptCount > 1 ? (
+              {rolledBack ? (
+                <span>已回滚至前序有效 SQL</span>
+              ) : repairRounds > 0 ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>自动纠错 {attemptCount} 轮</span>
+                  <span>自动纠错 {repairRounds} 轮</span>
                 </>
               ) : diagStatus === "ok" ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>校验通过</span>
+                  <span>未发现口径违规</span>
                 </>
               ) : diagStatus === "undecidable" ? (
                 <span>UNDECIDABLE</span>
@@ -606,6 +611,7 @@ export function InlineArtifactCard({
                     style={{ color: "var(--text-log)" }}
                   >
                     <span>只读沙箱</span>
+                    {trace?.diagnostics_version === "v2" && <span>· 静态诊断 v2</span>}
                     {diagStatus && (
                       <span>· {DIAG_SHORT[diagStatus] ?? diagStatus}</span>
                     )}
@@ -625,12 +631,12 @@ export function InlineArtifactCard({
                       style={{ borderColor: "var(--border)" }}
                     >
                       <div className="text-xs font-medium" style={{ color: "var(--text-log)" }}>
-                        自动纠错轨迹（{activeSubrun.attempts.length} 轮）
+                        自动纠错轨迹（{repairRounds} 轮）
                       </div>
                       {activeSubrun.attempts.map((att) => (
                         <div key={att.round} className="space-y-1.5">
                           <div className="flex items-center gap-2 text-xs font-medium">
-                            <span style={{ color: "var(--text)" }}>第 {att.round + 1} 轮</span>
+                            <span style={{ color: "var(--text)" }}>{att.round === 0 ? "首次生成" : `第 ${att.round} 轮纠错`}</span>
                             <span
                               className="rounded-md px-1.5 py-0.5 text-[11px]"
                               style={{
@@ -638,7 +644,7 @@ export function InlineArtifactCard({
                                 color: att.error ? "var(--danger)" : "var(--ok)",
                               }}
                             >
-                              {att.error ? "拦截 / 重修" : "通过"}
+                              {att.execution_status === "clarification" ? "请求澄清" : att.error ? "拦截 / 重修" : "通过"}
                             </span>
                           </div>
                           {att.error && (
