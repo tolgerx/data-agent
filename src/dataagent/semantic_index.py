@@ -15,6 +15,7 @@ from .catalog import Catalog, CatalogContext, CompatibilityRule, Dimension, Metr
 _ASCII_TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _AMBIGUOUS_AMOUNT_TERMS = ("销售额", "营收", "收入", "金额")
+_ACCOUNTING_TERMS = ("税额", "运费", "均价", "客单价", "实付", "实收", "成交额", "净")
 _DISAMBIGUATED_AMOUNT_TERMS = (
     "商品成交额",
     "成交额",
@@ -275,6 +276,25 @@ class SemanticIndex:
         return hints
 
     def _amount_hints(self, question: str) -> list[str]:
+        if self.catalog.dimensions or self.catalog.metric_dimension_compatibility:
+            amount_metrics = [
+                m["name"] for m in self.catalog.metrics if m.get("ambiguous_group") == "amount"
+            ]
+            lowered = question.casefold()
+            if len(amount_metrics) < 2 or not any(t in lowered for t in _AMBIGUOUS_AMOUNT_TERMS):
+                return []
+            terms = _AMBIGUOUS_AMOUNT_TERMS + _ACCOUNTING_TERMS
+            for metric in self.catalog.metrics:
+                names = [metric["name"], *metric.get("aliases", [])]
+                if metric.get("ambiguous_group") == "amount" or any(
+                    term in name for name in names for term in terms
+                ):
+                    if any(name and name.casefold() in lowered for name in names):
+                        return []
+            joined = "、".join(amount_metrics)
+            return [f"问题中的金额/销售额表述存在歧义，候选口径包括：{joined}，请明确所需统计口径。"]
+
+        # Frozen v1 wording and vocabulary.
         lowered = question.casefold()
         has_generic_amount = any(term in lowered for term in _AMBIGUOUS_AMOUNT_TERMS)
         has_specific_amount = any(term in lowered for term in _DISAMBIGUATED_AMOUNT_TERMS)

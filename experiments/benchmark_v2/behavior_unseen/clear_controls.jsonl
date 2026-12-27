@@ -1,0 +1,4 @@
+{"id":"olist_control_v2_001","database":"olist","split":"test","category":"answerable","template_family":"v2_state","question":"2018 年里约热内卢州的已交付订单数最多的是哪个月？"}
+{"id":"olist_control_v2_002","database":"olist","split":"test","category":"answerable","template_family":"v2_year","question":"2018 年 Q3 各客户所在州的已交付订单数是多少？"}
+{"id":"olist_control_v2_003","database":"olist","split":"test","category":"answerable","template_family":"v2_home","question":"2018 年家居生活类目的商品成交额按月如何变化？"}
+{"id":"olist_control_v2_004","database":"olist","split":"test","category":"answerable","template_family":"v2_paid","question":"请按支付方式统计已交付实付总额。"}
