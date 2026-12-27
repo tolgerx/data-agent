@@ -109,6 +109,7 @@
 
 - **已完成 · 里程碑 1（路线 A 契约底座，`7b6df8d`）**：扩展 `catalog.py`（向后兼容 `v1` 字节级快照）、新增 `configs/olist_catalog_v2.json`（12 项异构指标 + 5 个一等显式维度层级 + 4 条兼容矩阵）与 [metric_cards_v2.md](metric_cards_v2.md)，并升级 `semantic_index.py` 支持维度检索、BFS 桥接与结构化歧义/禁配提示（双库基线 24/24 精确匹配）。
 - **已完成 · 里程碑 2（路线 B 静态诊断 `v2` 与回滚保护，`a24193d`）**：新增零 Olist 硬编码的 `semantic_diagnostics_v2.py`、`repair_guard_v2.py` 与 `scripts/compare_diagnostics_v1_v2.py`。在 1,296 条冻结 `benchmark_v1` `test` 首次尝试离线复测中，`TP` 保持 **`109 → 109`**（零漏检回退），总 `FP` 从 **`104 → 81`（−22.1%）**，主组 `C` `FP` 从 **`42 → 21`（−50.0%）**；Gemini `c_plus_sem` 经回滚保护后名义回退从 **`5 → 0`**。全量单元测试 **`101 / 101 OK`**。
+- **已完成 · 里程碑 3A（路线 C 跨领域 20 表零代码迁移、50 表扩展与 `v2` 行为消融）**：详细报告见 [v2_cross_domain_and_behavior_evaluation.md](../experiments/results/v2_cross_domain_and_behavior_evaluation.md)。全程**零修改 `src/dataagent/`**，仅新增 `configs/enterprise_saas_catalog_v2.json` 完成 20 表 B2B SaaS 企业库（2,221 行，24/24 参考 SQL `"ok"`，10/10 陷阱命中，3/3 对照 `"ok"`）；6/20/50 表 `SemanticIndex` 保留比依次降至 `32.58% → 19.66% → 11.22%` 且三档表召回均为 `100.00%`（50 表 `p95` `1.913 ms`，并如实检出 `_amount_hints()` 硬编码残留致 6 题误报）；受控 3× 行为消融（`DeepSeek V4.1-Flash`）中 `clarify` 从 **`37.50%` 升至 `87.50%`**（总行为准确率 `68.75% → 93.75%`，调用 −31.6%，Token −18.4%，72 可回答题 0 歧义误报）。全量单元测试 **`119 / 119 OK`**。
 - **待推进 · 下一阶段起点**：
-  1. **里程碑 3**：编制并运行 `benchmark_v2` 对照评测（量化 12 项新指标与显式维度层级对 `clarify` 从 `37.5%` 起的提升），同步推进**路线 C**（零改核心源码接入第二套 15–30 表真实企业库 + 6/20/50 表 `SemanticIndex` 扩展性曲线）。
-  2. **里程碑 4**：可选评估路线 D（独立前置轻量意图/歧义路由器），并将 `v2` 升级与对照实验合入 USTC Overleaf 论文第 3–6 章（按 `AGENTS.md` 规范先拉网页版 diff）。
+  1. **里程碑 3B（可选收尾）**：将 `SemanticIndex._amount_hints()` 去硬编码（消除 SaaS 6 题误报），并补一组全新未见澄清题与 SaaS 端到端模型 SQL 生成小样本盲测。
+  2. **里程碑 4**：将 `v2` 成果（路线 A/B/C 全部定量表与诚实边界分析）合入 USTC Overleaf 论文第 3–6 章（按 `AGENTS.md` 规范先拉网页版 diff），并评估是否合回 `main`。

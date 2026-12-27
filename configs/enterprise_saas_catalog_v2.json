@@ -1,0 +1,990 @@
+{
+  "version": "enterprise-saas-v2",
+  "tables": {
+    "regions": {
+      "description": "客户地理大区",
+      "primary_key": [
+        "region_id"
+      ],
+      "grain": [
+        "region_id"
+      ],
+      "columns": {
+        "region_id": "INTEGER，大区编号",
+        "region_name": "TEXT，大区名称"
+      }
+    },
+    "countries": {
+      "description": "国家和所属大区",
+      "primary_key": [
+        "country_code"
+      ],
+      "grain": [
+        "country_code"
+      ],
+      "columns": {
+        "country_code": "TEXT，国家代码",
+        "region_id": "INTEGER，大区编号"
+      }
+    },
+    "account_segments": {
+      "description": "企业规模分群",
+      "primary_key": [
+        "segment_id"
+      ],
+      "grain": [
+        "segment_id"
+      ],
+      "columns": {
+        "segment_id": "INTEGER，企业分群编号",
+        "segment_name": "TEXT，分群名称"
+      }
+    },
+    "sales_reps": {
+      "description": "销售代表",
+      "primary_key": [
+        "rep_id"
+      ],
+      "grain": [
+        "rep_id"
+      ],
+      "columns": {
+        "rep_id": "INTEGER，销售员编号",
+        "rep_name": "TEXT，销售员姓名",
+        "region_id": "INTEGER，大区编号"
+      }
+    },
+    "campaigns": {
+      "description": "获客活动",
+      "primary_key": [
+        "campaign_id"
+      ],
+      "grain": [
+        "campaign_id"
+      ],
+      "columns": {
+        "campaign_id": "INTEGER，活动编号",
+        "campaign_name": "TEXT，活动名称",
+        "rep_id": "INTEGER，销售员编号"
+      }
+    },
+    "accounts": {
+      "description": "企业账单快照，同一企业可有多条快照",
+      "primary_key": [
+        "account_billing_id"
+      ],
+      "grain": [
+        "account_billing_id"
+      ],
+      "columns": {
+        "account_billing_id": "INTEGER，账单快照键，不可用于企业去重",
+        "org_unique_id": "INTEGER，自然企业标识，跨快照稳定",
+        "country_code": "TEXT，国家代码",
+        "segment_id": "INTEGER，企业分群编号",
+        "rep_id": "INTEGER，销售员编号",
+        "campaign_id": "INTEGER，活动编号，可空"
+      }
+    },
+    "account_contacts": {
+      "description": "企业联系人",
+      "primary_key": [
+        "contact_id"
+      ],
+      "grain": [
+        "contact_id"
+      ],
+      "columns": {
+        "contact_id": "INTEGER，联系人编号",
+        "account_billing_id": "INTEGER，账单快照键，不可用于企业去重",
+        "contact_role": "TEXT，联系人角色"
+      }
+    },
+    "business_units": {
+      "description": "产品事业部",
+      "primary_key": [
+        "bu_id"
+      ],
+      "grain": [
+        "bu_id"
+      ],
+      "columns": {
+        "bu_id": "INTEGER，事业部编号",
+        "bu_name": "TEXT，事业部名称"
+      }
+    },
+    "product_families": {
+      "description": "事业部下属产品家族",
+      "primary_key": [
+        "product_family_id"
+      ],
+      "grain": [
+        "product_family_id"
+      ],
+      "columns": {
+        "product_family_id": "INTEGER，产品家族编号",
+        "family_name": "TEXT，产品家族名称",
+        "bu_id": "INTEGER，事业部编号"
+      }
+    },
+    "products_catalog": {
+      "description": "可售产品目录",
+      "primary_key": [
+        "product_id"
+      ],
+      "grain": [
+        "product_id"
+      ],
+      "columns": {
+        "product_id": "INTEGER，产品编号",
+        "sku_name": "TEXT，产品名称",
+        "product_family_id": "INTEGER，产品家族编号"
+      }
+    },
+    "plan_tiers": {
+      "description": "订阅套餐等级",
+      "primary_key": [
+        "tier_id"
+      ],
+      "grain": [
+        "tier_id"
+      ],
+      "columns": {
+        "tier_id": "INTEGER，套餐编号",
+        "tier_name": "TEXT，套餐名称",
+        "monthly_fee": "REAL，月费"
+      }
+    },
+    "discount_codes": {
+      "description": "折扣码",
+      "primary_key": [
+        "discount_id"
+      ],
+      "grain": [
+        "discount_id"
+      ],
+      "columns": {
+        "discount_id": "INTEGER，折扣编号",
+        "code": "TEXT，优惠码",
+        "discount_pct": "INTEGER，折扣百分比"
+      }
+    },
+    "subscriptions": {
+      "description": "企业订阅合同",
+      "primary_key": [
+        "subscription_id"
+      ],
+      "grain": [
+        "subscription_id"
+      ],
+      "columns": {
+        "subscription_id": "INTEGER，订阅编号",
+        "account_billing_id": "INTEGER，账单快照键，不可用于企业去重",
+        "tier_id": "INTEGER，套餐编号",
+        "started_at": "TEXT，生效日",
+        "ended_at": "TEXT，终止日，可空"
+      }
+    },
+    "invoices": {
+      "description": "账单，每张对应一个企业快照",
+      "primary_key": [
+        "invoice_id"
+      ],
+      "grain": [
+        "invoice_id"
+      ],
+      "columns": {
+        "invoice_id": "INTEGER，账单编号",
+        "account_billing_id": "INTEGER，账单快照键，不可用于企业去重",
+        "subscription_id": "INTEGER，订阅编号",
+        "issued_at": "TEXT，开票日",
+        "invoice_status": "TEXT，账单状态"
+      }
+    },
+    "invoice_lines": {
+      "description": "账单产品明细，部分已支付账单无明细",
+      "primary_key": [
+        "invoice_id",
+        "line_no"
+      ],
+      "grain": [
+        "invoice_id",
+        "line_no"
+      ],
+      "columns": {
+        "invoice_id": "INTEGER，账单编号",
+        "line_no": "INTEGER，明细序号",
+        "product_id": "INTEGER，产品编号",
+        "net_amount": "REAL，折后未税净额",
+        "tax_amount": "REAL，税额",
+        "discount_id": "INTEGER，折扣编号，可空"
+      }
+    },
+    "invoice_payments": {
+      "description": "分次收款流水",
+      "primary_key": [
+        "invoice_id",
+        "payment_seq"
+      ],
+      "grain": [
+        "invoice_id",
+        "payment_seq"
+      ],
+      "columns": {
+        "invoice_id": "INTEGER，账单编号",
+        "payment_seq": "INTEGER，收款序号",
+        "payment_channel": "TEXT，支付渠道",
+        "paid_amount": "REAL，含税实收额"
+      }
+    },
+    "credit_notes": {
+      "description": "账单贷项通知单",
+      "primary_key": [
+        "credit_id"
+      ],
+      "grain": [
+        "credit_id"
+      ],
+      "columns": {
+        "credit_id": "INTEGER，贷项编号",
+        "invoice_id": "INTEGER，账单编号",
+        "credit_amount": "REAL，贷项金额"
+      }
+    },
+    "support_tickets": {
+      "description": "企业支持工单",
+      "primary_key": [
+        "ticket_id"
+      ],
+      "grain": [
+        "ticket_id"
+      ],
+      "columns": {
+        "ticket_id": "INTEGER，工单编号",
+        "account_billing_id": "INTEGER，账单快照键，不可用于企业去重",
+        "priority": "TEXT，优先级",
+        "closed_at": "TEXT，关闭日，可空"
+      }
+    },
+    "ticket_events": {
+      "description": "工单事件流水",
+      "primary_key": [
+        "event_id"
+      ],
+      "grain": [
+        "event_id"
+      ],
+      "columns": {
+        "event_id": "INTEGER，事件编号",
+        "ticket_id": "INTEGER，工单编号",
+        "event_type": "TEXT，事件类别"
+      }
+    },
+    "feature_usage_daily": {
+      "description": "订阅每日功能用量",
+      "primary_key": [
+        "subscription_id",
+        "usage_date"
+      ],
+      "grain": [
+        "subscription_id",
+        "usage_date"
+      ],
+      "columns": {
+        "subscription_id": "INTEGER，订阅编号",
+        "usage_date": "TEXT，使用日期",
+        "active_users": "INTEGER，活跃用户数"
+      }
+    }
+  },
+  "joins": [
+    {
+      "left": "countries",
+      "right": "regions",
+      "on": [
+        "countries.region_id = regions.region_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "sales_reps",
+      "right": "regions",
+      "on": [
+        "sales_reps.region_id = regions.region_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "campaigns",
+      "right": "sales_reps",
+      "on": [
+        "campaigns.rep_id = sales_reps.rep_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "countries",
+      "on": [
+        "accounts.country_code = countries.country_code"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "account_segments",
+      "on": [
+        "accounts.segment_id = account_segments.segment_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "sales_reps",
+      "on": [
+        "accounts.rep_id = sales_reps.rep_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "campaigns",
+      "on": [
+        "accounts.campaign_id = campaigns.campaign_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "account_contacts",
+      "on": [
+        "accounts.account_billing_id = account_contacts.account_billing_id"
+      ],
+      "cardinality": "1:N"
+    },
+    {
+      "left": "product_families",
+      "right": "business_units",
+      "on": [
+        "product_families.bu_id = business_units.bu_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "products_catalog",
+      "right": "product_families",
+      "on": [
+        "products_catalog.product_family_id = product_families.product_family_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "accounts",
+      "right": "subscriptions",
+      "on": [
+        "accounts.account_billing_id = subscriptions.account_billing_id"
+      ],
+      "cardinality": "1:N"
+    },
+    {
+      "left": "subscriptions",
+      "right": "plan_tiers",
+      "on": [
+        "subscriptions.tier_id = plan_tiers.tier_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "invoices",
+      "right": "accounts",
+      "on": [
+        "invoices.account_billing_id = accounts.account_billing_id"
+      ],
+      "cardinality": "1:1"
+    },
+    {
+      "left": "invoices",
+      "right": "subscriptions",
+      "on": [
+        "invoices.subscription_id = subscriptions.subscription_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "invoices",
+      "right": "invoice_lines",
+      "on": [
+        "invoices.invoice_id = invoice_lines.invoice_id"
+      ],
+      "cardinality": "1:N",
+      "optional_right": true
+    },
+    {
+      "left": "invoice_lines",
+      "right": "products_catalog",
+      "on": [
+        "invoice_lines.product_id = products_catalog.product_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "invoice_lines",
+      "right": "discount_codes",
+      "on": [
+        "invoice_lines.discount_id = discount_codes.discount_id"
+      ],
+      "cardinality": "N:1"
+    },
+    {
+      "left": "invoices",
+      "right": "invoice_payments",
+      "on": [
+        "invoices.invoice_id = invoice_payments.invoice_id"
+      ],
+      "cardinality": "1:N"
+    },
+    {
+      "left": "invoices",
+      "right": "credit_notes",
+      "on": [
+        "invoices.invoice_id = credit_notes.invoice_id"
+      ],
+      "cardinality": "1:N",
+      "optional_right": true
+    },
+    {
+      "left": "accounts",
+      "right": "support_tickets",
+      "on": [
+        "accounts.account_billing_id = support_tickets.account_billing_id"
+      ],
+      "cardinality": "1:N"
+    },
+    {
+      "left": "support_tickets",
+      "right": "ticket_events",
+      "on": [
+        "support_tickets.ticket_id = ticket_events.ticket_id"
+      ],
+      "cardinality": "1:N"
+    },
+    {
+      "left": "subscriptions",
+      "right": "feature_usage_daily",
+      "on": [
+        "subscriptions.subscription_id = feature_usage_daily.subscription_id"
+      ],
+      "cardinality": "1:N"
+    }
+  ],
+  "relationships": [
+    "countries.region_id = regions.region_id（N:1）",
+    "sales_reps.region_id = regions.region_id（N:1）",
+    "campaigns.rep_id = sales_reps.rep_id（N:1）",
+    "accounts.country_code = countries.country_code（N:1）",
+    "accounts.segment_id = account_segments.segment_id（N:1）",
+    "accounts.rep_id = sales_reps.rep_id（N:1）",
+    "accounts.campaign_id = campaigns.campaign_id（N:1）",
+    "accounts.account_billing_id = account_contacts.account_billing_id（1:N）",
+    "product_families.bu_id = business_units.bu_id（N:1）",
+    "products_catalog.product_family_id = product_families.product_family_id（N:1）",
+    "accounts.account_billing_id = subscriptions.account_billing_id（1:N）",
+    "subscriptions.tier_id = plan_tiers.tier_id（N:1）",
+    "invoices.account_billing_id = accounts.account_billing_id（1:1）",
+    "invoices.subscription_id = subscriptions.subscription_id（N:1）",
+    "invoices.invoice_id = invoice_lines.invoice_id（1:N），保留账单总体时使用 LEFT JOIN",
+    "invoice_lines.product_id = products_catalog.product_id（N:1）",
+    "invoice_lines.discount_id = discount_codes.discount_id（N:1）",
+    "invoices.invoice_id = invoice_payments.invoice_id（1:N）",
+    "invoices.invoice_id = credit_notes.invoice_id（1:N），保留账单总体时使用 LEFT JOIN",
+    "accounts.account_billing_id = support_tickets.account_billing_id（1:N）",
+    "support_tickets.ticket_id = ticket_events.ticket_id（1:N）",
+    "subscriptions.subscription_id = feature_usage_daily.subscription_id（1:N）",
+    "invoice_lines 与 invoice_payments 为兄弟明细，须分别聚合至 invoice_id 后关联。"
+  ],
+  "metrics": [
+    {
+      "name": "已支付账单数",
+      "aliases": [
+        "已支付账单数",
+        "付款账单量"
+      ],
+      "definition": "仅统计已支付账单。按账单去重，保留无明细账单。",
+      "entity_key": [
+        "invoices.invoice_id"
+      ],
+      "measure_table": "invoices",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "COUNT(DISTINCT invoices.invoice_id)",
+      "measure_columns": [
+        "invoices.invoice_id"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": false,
+      "aggregation_semantics": "parent_entity_count"
+    },
+    {
+      "name": "净订阅收入",
+      "aliases": [
+        "净订阅收入",
+        "未税订阅收入"
+      ],
+      "definition": "仅统计已支付账单。汇总折后未税行金额，不扣贷项，不按金额去重。",
+      "entity_key": [
+        "invoice_lines.invoice_id",
+        "invoice_lines.line_no"
+      ],
+      "measure_table": "invoice_lines",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "COALESCE(SUM(invoice_lines.net_amount), 0)",
+      "measure_columns": [
+        "invoice_lines.net_amount"
+      ],
+      "disallowed_mix_columns": [
+        "invoice_lines.tax_amount"
+      ],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": true,
+      "aggregation_semantics": "additive_detail_sum",
+      "ambiguous_group": "amount"
+    },
+    {
+      "name": "账单均价",
+      "aliases": [
+        "账单均价",
+        "平均每张账单收入"
+      ],
+      "definition": "仅统计已支付账单。从 invoices LEFT JOIN invoice_lines，零明细账单计入分母。",
+      "entity_key": [
+        "invoices.invoice_id",
+        "invoice_lines.invoice_id",
+        "invoice_lines.line_no"
+      ],
+      "measure_table": "invoices",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "COALESCE(SUM(invoice_lines.net_amount), 0) * 1.0 / NULLIF(COUNT(DISTINCT invoices.invoice_id), 0)",
+      "measure_columns": [
+        "invoice_lines.net_amount",
+        "invoices.invoice_id"
+      ],
+      "disallowed_mix_columns": [
+        "invoice_lines.tax_amount"
+      ],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": true,
+      "aggregation_semantics": "ratio_with_parent_denominator"
+    },
+    {
+      "name": "已实收总额",
+      "aliases": [
+        "已实收总额",
+        "含税实收额"
+      ],
+      "definition": "仅统计已支付账单。汇总各渠道含税收款流水，不扣贷项。",
+      "entity_key": [
+        "invoice_payments.invoice_id",
+        "invoice_payments.payment_seq"
+      ],
+      "measure_table": "invoice_payments",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "SUM(invoice_payments.paid_amount)",
+      "measure_columns": [
+        "invoice_payments.paid_amount"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": true,
+      "aggregation_semantics": "additive_detail_sum",
+      "ambiguous_group": "amount"
+    },
+    {
+      "name": "付费企业客户数",
+      "aliases": [
+        "付费企业客户数",
+        "付费企业数"
+      ],
+      "definition": "仅统计已支付账单。按自然企业去重，禁止按账单快照计数。",
+      "entity_key": [
+        "accounts.org_unique_id"
+      ],
+      "measure_table": "accounts",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "COUNT(DISTINCT accounts.org_unique_id)",
+      "measure_columns": [
+        "accounts.org_unique_id"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [
+        "invoices.account_billing_id",
+        "accounts.account_billing_id"
+      ],
+      "disallow_sum_distinct": false,
+      "aggregation_semantics": "distinct_entity_count"
+    },
+    {
+      "name": "已支付税额总额",
+      "aliases": [
+        "已支付税额总额",
+        "税额合计"
+      ],
+      "definition": "仅统计已支付账单。仅累计明细税额。",
+      "entity_key": [
+        "invoice_lines.invoice_id",
+        "invoice_lines.line_no"
+      ],
+      "measure_table": "invoice_lines",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "COALESCE(SUM(invoice_lines.tax_amount), 0)",
+      "measure_columns": [
+        "invoice_lines.tax_amount"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": true,
+      "aggregation_semantics": "additive_detail_sum"
+    },
+    {
+      "name": "税费占比",
+      "aliases": [
+        "税费占比",
+        "税费占实收比例"
+      ],
+      "definition": "仅统计已支付账单。先按 invoice_id 分别汇总明细税额为 t.tax、含税实收为 p.receipts，再左连账单，缺失税额计零。",
+      "entity_key": [
+        "invoices.invoice_id"
+      ],
+      "measure_table": "invoices",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "100.0 * SUM(t.tax) / NULLIF(SUM(p.receipts), 0)",
+      "measure_columns": [
+        "invoice_lines.tax_amount",
+        "invoice_payments.paid_amount"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": true,
+      "aggregation_semantics": "cross_child_ratio"
+    },
+    {
+      "name": "多行账单占比",
+      "aliases": [
+        "多行账单占比",
+        "多明细账单比例"
+      ],
+      "definition": "仅统计已支付账单。LEFT JOIN 明细，逐账单 COUNT(invoice_lines.line_no) 得 line_count，含零行账单。",
+      "entity_key": [
+        "invoices.invoice_id"
+      ],
+      "measure_table": "invoices",
+      "required_filters": [
+        "invoices.invoice_status = 'paid'"
+      ],
+      "time_column": "invoices.issued_at",
+      "formula": "100.0 * AVG(CASE WHEN line_count >= 2 THEN 1.0 ELSE 0 END)",
+      "measure_columns": [
+        "invoice_lines.line_no",
+        "invoices.invoice_id"
+      ],
+      "disallowed_mix_columns": [],
+      "disallowed_distinct_keys": [],
+      "disallow_sum_distinct": false,
+      "aggregation_semantics": "order_level_avg_or_rate"
+    }
+  ],
+  "dimensions": [
+    {
+      "name": "客户大区",
+      "aliases": [
+        "客户大区",
+        "大区",
+        "国家",
+        "国家代码"
+      ],
+      "description": "按企业账单快照所在国家归属大区。",
+      "dimension_type": "geography",
+      "table": "regions",
+      "column": "region_name",
+      "hierarchy": [
+        "regions.region_name",
+        "countries.country_code",
+        "accounts.account_billing_id"
+      ]
+    },
+    {
+      "name": "产品线",
+      "aliases": [
+        "产品线",
+        "事业部",
+        "产品家族",
+        "产品名称"
+      ],
+      "description": "按明细产品向上归集到家族和事业部。",
+      "dimension_type": "product",
+      "table": "business_units",
+      "column": "bu_name",
+      "hierarchy": [
+        "business_units.bu_name",
+        "product_families.family_name",
+        "products_catalog.sku_name"
+      ]
+    },
+    {
+      "name": "账单时间",
+      "aliases": [
+        "账单时间",
+        "开票",
+        "按月",
+        "季度",
+        "年度"
+      ],
+      "description": "按开票日期统计自然月、季、年。",
+      "dimension_type": "time",
+      "table": "invoices",
+      "column": "issued_at",
+      "hierarchy": [
+        "invoices.issued_at"
+      ],
+      "ambiguous_terms": [
+        {
+          "term": "财年",
+          "candidates": [
+            "自然年起算",
+            "指定财年起始月"
+          ],
+          "explicit_disambiguators": [],
+          "require_missing_year": false
+        },
+        {
+          "term": "财季",
+          "candidates": [
+            "自然年起算",
+            "指定财年起始月"
+          ],
+          "explicit_disambiguators": [],
+          "require_missing_year": false
+        },
+        {
+          "term": "第一季度",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "第二季度",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "第三季度",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "第四季度",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "Q1",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "Q2",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "Q3",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        },
+        {
+          "term": "Q4",
+          "candidates": [
+            "指定年份",
+            "历年同期"
+          ],
+          "explicit_disambiguators": [
+            "历年",
+            "每年"
+          ],
+          "require_missing_year": true
+        }
+      ]
+    },
+    {
+      "name": "支付渠道",
+      "aliases": [
+        "支付渠道",
+        "收款渠道"
+      ],
+      "description": "每笔实收流水的支付方式。",
+      "dimension_type": "category",
+      "table": "invoice_payments",
+      "column": "payment_channel",
+      "hierarchy": [
+        "invoice_payments.payment_channel"
+      ]
+    },
+    {
+      "name": "账单状态",
+      "aliases": [
+        "账单状态",
+        "支付状态"
+      ],
+      "description": "账单当前生命周期状态。",
+      "dimension_type": "category",
+      "table": "invoices",
+      "column": "invoice_status",
+      "hierarchy": [
+        "invoices.invoice_status"
+      ]
+    }
+  ],
+  "metric_dimension_compatibility": [
+    {
+      "metrics": [
+        "净订阅收入",
+        "已支付税额总额",
+        "多行账单占比"
+      ],
+      "dimensions": [
+        "支付渠道"
+      ],
+      "compatible": false,
+      "reason": "产品明细与收款流水没有逐行对应关系。",
+      "resolution": "请先明确跨产品或渠道的分摊规则。"
+    },
+    {
+      "metrics": [
+        "已实收总额"
+      ],
+      "dimensions": [
+        "产品线"
+      ],
+      "compatible": false,
+      "reason": "产品明细与收款流水没有逐行对应关系。",
+      "resolution": "请先明确跨产品或渠道的分摊规则。"
+    }
+  ],
+  "value_mappings": {
+    "invoices.invoice_status": {
+      "已支付": "paid",
+      "待支付": "open",
+      "已作废": "void",
+      "无法收回": "uncollectible"
+    },
+    "invoice_payments.payment_channel": {
+      "电汇": "wire",
+      "银行卡": "card",
+      "自动清算": "ach",
+      "电子钱包": "wallet"
+    },
+    "regions.region_name": {
+      "亚太": "APAC",
+      "美洲": "AMER",
+      "欧洲中东非洲": "EMEA"
+    },
+    "countries.country_code": {
+      "中国": "CN",
+      "日本": "JP",
+      "美国": "US",
+      "加拿大": "CA",
+      "德国": "DE",
+      "法国": "FR"
+    },
+    "business_units.bu_name": {
+      "云计算": "Cloud",
+      "数据分析": "Analytics",
+      "安全": "Security"
+    },
+    "product_families.family_name": {
+      "计算": "Compute",
+      "存储": "Storage",
+      "商业智能": "BI",
+      "数据集成": "ETL",
+      "身份管理": "IAM",
+      "审计": "Audit"
+    },
+    "account_segments.segment_name": {
+      "小微企业": "SMB",
+      "中型企业": "Mid",
+      "大型企业": "Enterprise"
+    },
+    "plan_tiers.tier_name": {
+      "基础版": "Basic",
+      "专业版": "Pro",
+      "增强版": "Plus"
+    }
+  }
+}
