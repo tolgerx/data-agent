@@ -3,11 +3,9 @@ import {
   History,
   LogOut,
   MessageSquare,
-  Moon,
   PanelLeftClose,
   Pencil,
   Plus,
-  Sun,
   Trash2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -25,8 +23,6 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   onOpenReplay: () => void;
   replayCount: number;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
   disabled?: boolean;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -69,8 +65,6 @@ function SidebarContent({
   onDeleteSession,
   onOpenReplay,
   replayCount,
-  theme,
-  onToggleTheme,
   disabled = false,
   showLogout = false,
   onLogout,
@@ -246,55 +240,47 @@ function SidebarContent({
         )}
       </nav>
 
-      <div className="shrink-0 space-y-1 border-t p-2.5" style={{ borderColor: "var(--border)" }}>
-        {replayCount > 0 && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onOpenReplay}
-            className="flex h-8 w-full items-center justify-between rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <span className="inline-flex items-center gap-2">
-              <History className="h-3.5 w-3.5" />
-              <span>离线回放</span>
-            </span>
-            <span
-              className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-              style={{
-                background: "var(--surface-elevated)",
-                color: "var(--text-muted)",
-                fontVariantNumeric: "tabular-nums",
-              }}
+      {(replayCount > 0 || (showLogout && onLogout)) && (
+        <div className="shrink-0 space-y-1 border-t p-2.5" style={{ borderColor: "var(--border)" }}>
+          {replayCount > 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onOpenReplay}
+              className="flex h-8 w-full items-center justify-between rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
+              style={{ color: "var(--text-muted)" }}
             >
-              {replayCount}
-            </span>
-          </button>
-        )}
+              <span className="inline-flex items-center gap-2">
+                <History className="h-3.5 w-3.5" />
+                <span>离线回放</span>
+              </span>
+              <span
+                className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                style={{
+                  background: "var(--surface-elevated)",
+                  color: "var(--text-muted)",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {replayCount}
+              </span>
+            </button>
+          )}
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)]"
-          style={{ color: "var(--text-muted)" }}
-        >
-          {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          <span>{theme === "dark" ? "亮色模式" : "暗色模式"}</span>
-        </button>
-
-        {showLogout && onLogout && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onLogout}
-            className="flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>退出访问</span>
-          </button>
-        )}
-      </div>
+          {showLogout && onLogout && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onLogout}
+              className="flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-[var(--sidebar-hover)] disabled:opacity-50"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>退出访问</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { History, PanelLeftOpen, SquarePen } from "lucide-react";
+import { History, Moon, PanelLeftOpen, SquarePen, Sun } from "lucide-react";
 
 interface HeaderProps {
   sidebarOpen: boolean;
@@ -8,6 +8,8 @@ interface HeaderProps {
   replayCount: number;
   activeTitle: string | null;
   isReplayView: boolean;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }
 
 export function Header({
@@ -18,6 +20,8 @@ export function Header({
   replayCount,
   activeTitle,
   isReplayView,
+  theme,
+  onToggleTheme,
 }: HeaderProps) {
   return (
     <header
@@ -80,6 +84,21 @@ export function Header({
             <span>回放</span>
           </button>
         )}
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={theme === "dark" ? "切换至亮色模式" : "切换至暗色模式"}
+          title={theme === "dark" ? "切换至亮色模式" : "切换至暗色模式"}
+          aria-pressed={theme === "dark"}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface)]"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {theme === "dark" ? (
+            <Sun className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
       </div>
     </header>
   );

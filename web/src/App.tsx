@@ -749,8 +749,6 @@ export default function App() {
           onDeleteSession={handleDeleteSession}
           onOpenReplay={() => setReplayOpen(true)}
           replayCount={replayCases.filter((c) => c.has_trace).length}
-          theme={theme}
-          onToggleTheme={toggleTheme}
           disabled={isStreaming}
           showLogout={authRequired}
           onLogout={handleLogout}
@@ -765,6 +763,8 @@ export default function App() {
             replayCount={replayCases.filter((c) => c.has_trace).length}
             activeTitle={activeTitle}
             isReplayView={isReplayView}
+            theme={theme}
+            onToggleTheme={toggleTheme}
           />
 
           <ChatThread
